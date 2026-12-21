@@ -162,7 +162,7 @@ namespace lcp
         bool showHelpNotifications = true;    // Native GTA IV top-left help box + native notification sound!
         bool subtleAudioCue = false;          // Extra Windows beep (keep 0; top-left box already plays GTA IV's native sound)
 
-        int phoneRetryWindowMs = 180000;      // 3 minutes after failure to accept Phone Retry SMS
+        int phoneRetryWindowMs = 600000;      // 10 minutes after failure to accept Phone Retry SMS
         int stageJumpWaitTimeoutMs = 15000;   // Max time to wait for Stage 0 init on retry before cancelling safely
         int fadeInDurationMs = 600;           // GTA IV native screen fade-in after stage jump
         float restoredMinHealth = 180.0f;     // Minimum health granted on stage checkpoint retry (100=dead, 200=full)
@@ -177,7 +177,7 @@ namespace lcp
 
     inline void SanitizeConfig(Config& c)
     {
-        c.phoneRetryWindowMs = std::clamp(c.phoneRetryWindowMs, 15000, 600000);
+        c.phoneRetryWindowMs = std::clamp(c.phoneRetryWindowMs, 15000, 1800000);
         c.stageJumpWaitTimeoutMs = std::clamp(c.stageJumpWaitTimeoutMs, 3000, 45000);
         c.fadeInDurationMs = std::clamp(c.fadeInDurationMs, 0, 3000);
         c.restoredMinHealth = std::clamp(c.restoredMinHealth, 125.0f, 200.0f);
@@ -495,6 +495,7 @@ namespace lcp
             activeThreadId_ = 0;
             lastArmorBeforeFail_ = 0.0f;
             lastHealthBeforeFail_ = 200.0f;
+            std::memset(lastWeaponsBeforeFail_, 0, sizeof(lastWeaponsBeforeFail_));
             failedAtMs_ = 0;
             retryStartedAtMs_ = 0;
             sawPhoneAfterFail_ = false;
@@ -538,28 +539,26 @@ namespace lcp
             {
                 if (state_ == EngineState::MissionActive || state_ == EngineState::PendingStageJump)
                 {
-                    // Mission just terminated! Always keep the checkpoint pending for Phone Retry:
-                    // - If the player actually PASSED the mission, it will never restart via Phone Retry
-                    //   and the next mission (or timeout/load screen) discards failedCp_ cleanly.
-                    // - If the player FAILED even in the FinalStage (e.g. Stage 17 of Three Leaf Clover,
-                    //   either by dying or an ally dying), Phone Retry will jump straight back to Stage 17!
-                    if (wasWastedDuringMission_ || obs.isWastedOrBusted || activeCp_.VerifyIntegrity())
+                    // Always preserve checkpoint/mission state for Phone Retry:
+                    // - If player actually PASSED, this mission won't restart via Phone Retry anyway.
+                    // - If player FAILED for ANY reason (Niko died, ally died, car exploded, even before Checkpoint #1
+                    //   or during PendingStageJump!), Phone Retry will restore checkpoint or loadout + music cleanly!
+                    if (state_ == EngineState::PendingStageJump && failedCp_.VerifyIntegrity())
                     {
-                        if (activeCp_.VerifyIntegrity())
-                            failedCp_ = activeCp_;
-                        else
-                            failedCp_ = StageCheckpointSnapshot{};
-                        failedMissionName_ = activeMissionName_;
-                        failedAtMs_ = obs.nowMs;
-                        sawPhoneAfterFail_ = false;
-                        state_ = EngineState::FailedPendingPhoneRetry;
+                        // Keep existing failedCp_ intact!
+                    }
+                    else if (activeCp_.VerifyIntegrity())
+                    {
+                        failedCp_ = activeCp_;
                     }
                     else
                     {
-                        state_ = EngineState::Idle;
                         failedCp_ = StageCheckpointSnapshot{};
-                        failedMissionName_.clear();
                     }
+                    failedMissionName_ = activeMissionName_;
+                    failedAtMs_ = obs.nowMs;
+                    sawPhoneAfterFail_ = false;
+                    state_ = EngineState::FailedPendingPhoneRetry;
 
                     activeCp_ = StageCheckpointSnapshot{};
                     activeMissionName_.clear();
@@ -641,9 +640,10 @@ namespace lcp
                     }
                 }
 
-                // Started fresh mission (not a retry) -> discard old failed state
+                // Started fresh mission (not a retry) -> discard old failed state & stale weapons
                 failedCp_ = StageCheckpointSnapshot{};
                 failedMissionName_.clear();
+                std::memset(lastWeaponsBeforeFail_, 0, sizeof(lastWeaponsBeforeFail_));
                 state_ = EngineState::MissionActive;
             }
 
