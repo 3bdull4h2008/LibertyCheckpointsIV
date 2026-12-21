@@ -1080,6 +1080,13 @@ namespace
                         wepCount = RestorePlayerWeapons(pPedH, act.targetWeapons);
                 }
             }
+            // Also restore custom mission score (e.g. CUE_PM3_BANK_DRIVE) when retrying before Checkpoint #1!
+            if (!g_lastMissionAudioCue.empty())
+            {
+                g_cpAudio.RequestRestoreCue(g_lastMissionAudioCue);
+                if (logEvents)
+                    LogLine("AUDIO SYNC (Early Retry) -> CutsceneScoreIV: Restoring [" + g_lastMissionAudioCue + "]");
+            }
             if (logEvents)
             {
                 char buf[256]{};
