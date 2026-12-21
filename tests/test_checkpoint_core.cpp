@@ -273,6 +273,27 @@ void TestRefillHealthAndArmorIniOptionsAndFullStateRestore()
     ++g_passed;
 }
 
+void TestFailureInFinalStageStillRetriesFinalStage()
+{
+    StageCheckpointEngine eng(MakePackie3Config());
+    // Reach FinalStage (Stage 17)
+    CHECK(eng.Tick(MakeObs(1000, "packie3", 10, 17, 26.5f, -90.0f, 9.4f)).type == ActionType::StageCheckpointReached,
+          "Stage 17 (FinalStage) checkpoint saved");
+
+    // Fail during Stage 17 (even without Niko dying, e.g., Packie died)
+    GameObservation ended{};
+    ended.nowMs = 5000; ended.gameValid = true; ended.missionActive = false;
+    eng.Tick(ended);
+    CHECK(eng.GetState() == EngineState::FailedPendingPhoneRetry, "FinalStage failure keeps checkpoint pending!");
+
+    // Accept Phone Retry -> jumps straight back to Stage 17!
+    eng.Tick(MakeObs(8000, "packie3", 11, 0));
+    auto jump = eng.Tick(MakeObs(9000, "packie3", 11, 1));
+    CHECK(jump.type == ActionType::ExecuteStageJump && jump.targetStage == 17,
+          "Phone Retry jumps directly back to FinalStage (Stage 17)!");
+    ++g_passed;
+}
+
 int main()
 {
     TestBadIniInputAndSanitization();
@@ -284,7 +305,8 @@ int main()
     TestCRC32CorruptionRejected();
     TestRealIniFileParsesCleanlyWithZeroWarnings();
     TestRefillHealthAndArmorIniOptionsAndFullStateRestore();
+    TestFailureInFinalStageStillRetriesFinalStage();
 
-    std::cout << "LibertyCheckpointsIV v3.0 Unit Tests: " << g_passed << " passed, " << g_failed << " failed.\n";
+    std::cout << "LibertyCheckpointsIV v3.9.1 Unit Tests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return (g_failed == 0) ? 0 : 1;
 }

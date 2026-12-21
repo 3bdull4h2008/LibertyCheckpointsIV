@@ -538,11 +538,12 @@ namespace lcp
             {
                 if (state_ == EngineState::MissionActive || state_ == EngineState::PendingStageJump)
                 {
-                    // Mission just terminated! Check if it failed (or ended before final stage)
-                    const MissionStageConfig* mc = FindMissionConfig(activeMissionName_);
-                    bool reachedFinal = (mc && highestStageSeen_ >= mc->finalStage);
-
-                    if (!reachedFinal && (wasWastedDuringMission_ || obs.isWastedOrBusted || activeCp_.VerifyIntegrity()))
+                    // Mission just terminated! Always keep the checkpoint pending for Phone Retry:
+                    // - If the player actually PASSED the mission, it will never restart via Phone Retry
+                    //   and the next mission (or timeout/load screen) discards failedCp_ cleanly.
+                    // - If the player FAILED even in the FinalStage (e.g. Stage 17 of Three Leaf Clover,
+                    //   either by dying or an ally dying), Phone Retry will jump straight back to Stage 17!
+                    if (wasWastedDuringMission_ || obs.isWastedOrBusted || activeCp_.VerifyIntegrity())
                     {
                         if (activeCp_.VerifyIntegrity())
                             failedCp_ = activeCp_;
