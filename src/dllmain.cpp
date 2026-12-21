@@ -75,11 +75,18 @@ namespace
     constexpr uint32_t kNative_APPLY_WANTED_LEVEL_NOW       = 0x705A6ED9u;
     constexpr uint32_t kNative_GET_CHAR_WEAPON_IN_SLOT      = 0x74EC7580u;
     constexpr uint32_t kNative_GIVE_WEAPON_TO_CHAR          = 0x03E90416u;
+    constexpr uint32_t kNative_REMOVE_ALL_CHAR_WEAPONS      = 0x6BA520F0u;
     constexpr uint32_t kNative_GET_TIME_OF_DAY              = 0x384B3876u;
     constexpr uint32_t kNative_SET_TIME_OF_DAY              = 0x52100540u;
+    constexpr uint32_t kNative_GET_CURRENT_WEATHER          = 0x27E421EAu;
+    constexpr uint32_t kNative_FORCE_WEATHER_NOW            = 0x63737D31u;
     constexpr uint32_t kNative_IS_CHAR_IN_ANY_CAR           = 0x71184DA3u;
     constexpr uint32_t kNative_STORE_CAR_CHAR_IS_IN_NO_SAVE = 0x21CC647Fu;
     constexpr uint32_t kNative_GET_CAR_MODEL                = 0x5FF84497u;
+    constexpr uint32_t kNative_GET_CAR_COLOURS              = 0x6CAC3D62u;
+    constexpr uint32_t kNative_CHANGE_CAR_COLOUR            = 0x06441EAFu;
+    constexpr uint32_t kNative_GET_EXTRA_CAR_COLOURS        = 0x25B87BCAu;
+    constexpr uint32_t kNative_SET_EXTRA_CAR_COLOURS        = 0x6CB14354u;
     constexpr uint32_t kNative_REQUEST_MODEL                = 0x502B5185u;
     constexpr uint32_t kNative_HAS_MODEL_LOADED             = 0x4E61480Au;
     constexpr uint32_t kNative_CREATE_CAR                   = 0x2F1D6843u;
@@ -157,6 +164,10 @@ namespace
     bool g_hasSavedCash = false;
     int32_t g_savedCash = 0;
     uint32_t g_savedEquippedWeapon = 0;
+    bool g_hasSavedCarColors = false;
+    uint32_t g_savedCarCol1 = 0, g_savedCarCol2 = 0, g_savedCarExt1 = 0, g_savedCarExt2 = 0;
+    bool g_hasSavedWeather = false;
+    uint32_t g_savedWeather = 0;
     uintptr_t g_pendingCarMissionStack = 0;
     std::vector<int> g_pendingCarAllies;
 
@@ -347,10 +358,12 @@ namespace
             kNative_SET_CHAR_HEALTH, kNative_GET_CHAR_HEALTH,
             kNative_ADD_ARMOUR_TO_CHAR, kNative_GET_CHAR_ARMOUR,
             kNative_ALTER_WANTED_LEVEL, kNative_APPLY_WANTED_LEVEL_NOW,
-            kNative_GET_CHAR_WEAPON_IN_SLOT, kNative_GIVE_WEAPON_TO_CHAR,
+            kNative_GET_CHAR_WEAPON_IN_SLOT, kNative_GIVE_WEAPON_TO_CHAR, kNative_REMOVE_ALL_CHAR_WEAPONS,
             kNative_GET_TIME_OF_DAY, kNative_SET_TIME_OF_DAY,
+            kNative_GET_CURRENT_WEATHER, kNative_FORCE_WEATHER_NOW,
             kNative_IS_CHAR_IN_ANY_CAR, kNative_STORE_CAR_CHAR_IS_IN_NO_SAVE,
-            kNative_GET_CAR_MODEL, kNative_REQUEST_MODEL, kNative_HAS_MODEL_LOADED,
+            kNative_GET_CAR_MODEL, kNative_GET_CAR_COLOURS, kNative_CHANGE_CAR_COLOUR,
+            kNative_GET_EXTRA_CAR_COLOURS, kNative_SET_EXTRA_CAR_COLOURS, kNative_REQUEST_MODEL, kNative_HAS_MODEL_LOADED,
             kNative_CREATE_CAR, kNative_SET_CAR_HEADING, kNative_WARP_CHAR_INTO_CAR
         };
 
@@ -534,6 +547,13 @@ namespace
     int RestorePlayerWeapons(uint32_t playerPedHandle, const lcp::WeaponSlotData slots[8])
     {
         if (playerPedHandle == 0) return 0;
+        // True rollback: clear any weapons/ammo picked up after the checkpoint first!
+        bool hasAnySaved = false;
+        for (int i = 0; i < 8; ++i)
+            if (slots[i].weaponId != 0 && slots[i].weaponId < 64) hasAnySaved = true;
+        if (hasAnySaved)
+            InvokeNativeRaw(kNative_REMOVE_ALL_CHAR_WEAPONS, &playerPedHandle, 1);
+
         int restored = 0;
         for (int i = 0; i < 8; ++i)
         {
@@ -570,6 +590,14 @@ namespace
             {
                 uint32_t hArgs[2] = { carHandle, FloatBits(g_pendingCar.heading) };
                 InvokeNativeRaw(kNative_SET_CAR_HEADING, hArgs, 2);
+                // Restore exact saved paint/rim colors (e.g., custom garage car!)
+                if (g_hasSavedCarColors)
+                {
+                    uint32_t colArgs[3] = { carHandle, g_savedCarCol1, g_savedCarCol2 };
+                    InvokeNativeRaw(kNative_CHANGE_CAR_COLOUR, colArgs, 3);
+                    uint32_t extArgs[3] = { carHandle, g_savedCarExt1, g_savedCarExt2 };
+                    InvokeNativeRaw(kNative_SET_EXTRA_CAR_COLOURS, extArgs, 3);
+                }
 
                 uint32_t pid = 0, pPedH = 0;
                 if (InvokeNativeRaw(kNative_GET_PLAYER_ID, nullptr, 0, &pid))
@@ -675,7 +703,7 @@ namespace
                 }
             }
 
-            // Refund any hospital death fee so player keeps exact pre-checkpoint cash!
+            // Exact bidirectional cash rollback (refunds hospital fees AND rolls back post-checkpoint cash!)
             if (g_hasSavedCash)
             {
                 uint32_t curCash = 0;
@@ -683,7 +711,7 @@ namespace
                 if (InvokeNativeRaw(kNative_STORE_SCORE, scArgs, 2))
                 {
                     int32_t diff = g_savedCash - static_cast<int32_t>(curCash);
-                    if (diff > 0 && diff <= 250000)
+                    if (diff != 0 && diff >= -250000 && diff <= 250000)
                     {
                         uint32_t asArgs[2] = { playerId, static_cast<uint32_t>(diff) };
                         InvokeNativeRaw(kNative_ADD_SCORE, asArgs, 2);
@@ -699,6 +727,11 @@ namespace
         {
             uint32_t tArgs[2] = { static_cast<uint32_t>(act.targetHour), static_cast<uint32_t>(act.targetMinute) };
             InvokeNativeRaw(kNative_SET_TIME_OF_DAY, tArgs, 2);
+        }
+        if (act.restoreTime && g_hasSavedWeather)
+        {
+            uint32_t wVal = g_savedWeather;
+            InvokeNativeRaw(kNative_FORCE_WEATHER_NOW, &wVal, 1);
         }
 
         if (act.restoreVehicle && act.targetVehicleModel != 0)
@@ -1144,12 +1177,24 @@ namespace
             g_savedEquippedWeapon = 0;
             g_stagePeakWantedLevel = 0;
             g_delayedWantedLevel = 0;
+            g_hasSavedCarColors = false;
+            g_hasSavedWeather = false;
         }
 
         if (act.type == lcp::ActionType::StageCheckpointReached)
         {
             g_stagePeakWantedLevel = obs.wantedLevel;
-            // Capture exact clothing/mask/bag, equipped weapon, cash, and ally alive/dead + health/armor status!
+            g_hasSavedCarColors = false;
+            g_hasSavedWeather = false;
+            // Capture exact weather
+            uint32_t curW = 0;
+            uint32_t gwArg = reinterpret_cast<uint32_t>(&curW);
+            if (InvokeNativeRaw(kNative_GET_CURRENT_WEATHER, &gwArg, 1) && curW < 16)
+            {
+                g_savedWeather = curW;
+                g_hasSavedWeather = true;
+            }
+            // Capture exact clothing/mask/bag, equipped weapon, car colors, cash, and ally alive/dead + health/armor status!
             uint32_t pid = 0, pPedH = 0;
             if (InvokeNativeRaw(kNative_GET_PLAYER_ID, nullptr, 0, &pid))
             {
@@ -1161,6 +1206,27 @@ namespace
                     uint32_t cwArgs[2] = { pPedH, reinterpret_cast<uint32_t>(&eqWep) };
                     if (InvokeNativeRaw(kNative_GET_CURRENT_CHAR_WEAPON, cwArgs, 2))
                         g_savedEquippedWeapon = eqWep;
+
+                    // Capture exact car paint & extra colors if in a vehicle
+                    uint32_t inCar = 0;
+                    if (InvokeNativeRaw(kNative_IS_CHAR_IN_ANY_CAR, &pPedH, 1, &inCar) && inCar != 0)
+                    {
+                        uint32_t carH = 0;
+                        uint32_t scArgs2[2] = { pPedH, reinterpret_cast<uint32_t>(&carH) };
+                        if (InvokeNativeRaw(kNative_STORE_CAR_CHAR_IS_IN_NO_SAVE, scArgs2, 2) && carH != 0)
+                        {
+                            uint32_t c1 = 0, c2 = 0, e1 = 0, e2 = 0;
+                            uint32_t gcArgs[3] = { carH, reinterpret_cast<uint32_t>(&c1), reinterpret_cast<uint32_t>(&c2) };
+                            uint32_t geArgs[3] = { carH, reinterpret_cast<uint32_t>(&e1), reinterpret_cast<uint32_t>(&e2) };
+                            if (InvokeNativeRaw(kNative_GET_CAR_COLOURS, gcArgs, 3))
+                            {
+                                InvokeNativeRaw(kNative_GET_EXTRA_CAR_COLOURS, geArgs, 3);
+                                g_savedCarCol1 = c1; g_savedCarCol2 = c2;
+                                g_savedCarExt1 = e1; g_savedCarExt2 = e2;
+                                g_hasSavedCarColors = true;
+                            }
+                        }
+                    }
                 }
                 uint32_t cash = 0;
                 uint32_t scArgs[2] = { pid, reinterpret_cast<uint32_t>(&cash) };
@@ -1395,7 +1461,7 @@ namespace
                 " curThr=" + (g_ppCurrentThread ? "OK" : "MISS") +
                 " vtable=" + (gtaThreadVtable ? "OK" : "MISS") +
                 " helpBox=" + ((g_pHudHelpBox && g_fnSetHelpMessage) ? "OK" : "MISS") +
-                " natives=" + std::to_string(g_natives.size()) + "/39");
+                " natives=" + std::to_string(g_natives.size()) + "/46");
 
         if (!gtaThreadVtable || !g_ppThreadsElements || !g_pThreadsCount || g_natives.size() < 8)
         {
@@ -1438,7 +1504,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         g_startTime = std::chrono::steady_clock::now();
 
         g_cpAudio.Init();
-        LogLine("=== LibertyCheckpointsIV v3.8 loaded (Wanted Peak + Ally HP/Armor + Dead-Ally Cleanup + Cash Refund) ===");
+        LogLine("=== LibertyCheckpointsIV v3.9 loaded (True Rollback: Exact Weapons/Ammo + Car Colors + Weather + Cash + Ally State) ===");
         LoadConfigFromDisk();
 
         g_running.store(true);
@@ -1463,7 +1529,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         else if (g_initThread.joinable())
             g_initThread.detach();
         g_cpAudio.Shutdown();
-        LogLine("=== LibertyCheckpointsIV v3.8 unloaded ===");
+        LogLine("=== LibertyCheckpointsIV v3.9 unloaded ===");
     }
     return TRUE;
 }
