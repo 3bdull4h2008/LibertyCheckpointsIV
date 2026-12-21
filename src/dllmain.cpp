@@ -59,6 +59,13 @@ namespace
     constexpr uint32_t kNative_GET_CHAR_TEXTURE_VARIATION   = 0x3A7B78C5u;
     constexpr uint32_t kNative_SET_CHAR_COMPONENT_VARIATION = 0x71A52973u;
     constexpr uint32_t kNative_DOES_CHAR_EXIST              = 0x46531797u;
+    constexpr uint32_t kNative_IS_CHAR_DEAD                 = 0x6A6B4F18u;
+    constexpr uint32_t kNative_DELETE_CHAR                  = 0x0E3B49BFu;
+    constexpr uint32_t kNative_STORE_SCORE                  = 0x1E203014u;
+    constexpr uint32_t kNative_ADD_SCORE                    = 0x537379A8u;
+    constexpr uint32_t kNative_GET_CURRENT_CHAR_WEAPON      = 0x5AB8289Fu;
+    constexpr uint32_t kNative_SET_CURRENT_CHAR_WEAPON      = 0x6CF44DD6u;
+    constexpr uint32_t kNative_WARP_CHAR_INTO_CAR_PASSENGER = 0x172376FEu;
     constexpr uint32_t kNative_CLEAR_CHAR_TASKS_IMMEDIATELY = 0x3C116620u;
     constexpr uint32_t kNative_SET_CHAR_HEALTH              = 0x575E2880u;
     constexpr uint32_t kNative_ADD_ARMOUR_TO_CHAR           = 0x1C623537u;
@@ -139,6 +146,13 @@ namespace
     };
     PedOutfitSnapshot g_savedPlayerOutfit{};
     PedOutfitSnapshot g_savedAllyOutfits[4]{};
+    bool g_savedAllyStateCaptured = false;
+    bool g_savedAllyAlive[4] = { true, true, true, true };
+    bool g_hasSavedCash = false;
+    int32_t g_savedCash = 0;
+    uint32_t g_savedEquippedWeapon = 0;
+    uintptr_t g_pendingCarMissionStack = 0;
+    std::vector<int> g_pendingCarAllies;
 
     // Non-blocking staged jump: preload all required mission models BEFORE writing m_pStack[stageIdx]!
     struct PendingModelPreload
@@ -320,7 +334,10 @@ namespace
             kNative_REQUEST_COLLISION_AT_POSN, kNative_LOAD_SCENE, kNative_DO_SCREEN_FADE_OUT,
             kNative_DO_SCREEN_FADE_IN, kNative_IS_SCREEN_FADED_OUT, kNative_CLEAR_HELP,
             kNative_GET_CHAR_DRAWABLE_VARIATION, kNative_GET_CHAR_TEXTURE_VARIATION, kNative_SET_CHAR_COMPONENT_VARIATION,
-            kNative_DOES_CHAR_EXIST, kNative_CLEAR_CHAR_TASKS_IMMEDIATELY,
+            kNative_DOES_CHAR_EXIST, kNative_IS_CHAR_DEAD, kNative_DELETE_CHAR,
+            kNative_STORE_SCORE, kNative_ADD_SCORE,
+            kNative_GET_CURRENT_CHAR_WEAPON, kNative_SET_CURRENT_CHAR_WEAPON, kNative_WARP_CHAR_INTO_CAR_PASSENGER,
+            kNative_CLEAR_CHAR_TASKS_IMMEDIATELY,
             kNative_SET_CHAR_HEALTH, kNative_ADD_ARMOUR_TO_CHAR,
             kNative_ALTER_WANTED_LEVEL, kNative_APPLY_WANTED_LEVEL_NOW,
             kNative_GET_CHAR_WEAPON_IN_SLOT, kNative_GIVE_WEAPON_TO_CHAR,
@@ -558,6 +575,25 @@ namespace
                     uint32_t wArgs[2] = { pPedH, carHandle };
                     InvokeNativeRaw(kNative_WARP_CHAR_INTO_CAR, wArgs, 2);
                 }
+                // Also seat alive mission allies into passenger seats!
+                if (g_pendingCarMissionStack >= 0x10000)
+                {
+                    uint32_t seat = 0;
+                    for (size_t i = 0; i < g_pendingCarAllies.size() && i < 4 && seat < 3; ++i)
+                    {
+                        if (g_savedAllyStateCaptured && !g_savedAllyAlive[i]) continue;
+                        uint32_t allyH = 0;
+                        if (SafeRead(reinterpret_cast<const uint32_t*>(g_pendingCarMissionStack + g_pendingCarAllies[i] * 4), allyH) && allyH != 0)
+                        {
+                            uint32_t ex = 0;
+                            if (InvokeNativeRaw(kNative_DOES_CHAR_EXIST, &allyH, 1, &ex) && ex != 0)
+                            {
+                                uint32_t wpArgs[3] = { allyH, carHandle, seat++ };
+                                InvokeNativeRaw(kNative_WARP_CHAR_INTO_CAR_PASSENGER, wpArgs, 3);
+                            }
+                        }
+                    }
+                }
                 if (logEvents)
                 {
                     char buf[128]{};
@@ -620,7 +656,30 @@ namespace
             }
 
             if (act.restoreWeapons)
+            {
                 RestorePlayerWeapons(playerPedHandle, act.targetWeapons);
+                if (g_savedEquippedWeapon != 0 && g_savedEquippedWeapon < 64)
+                {
+                    uint32_t eqArgs[3] = { playerPedHandle, g_savedEquippedWeapon, 1u };
+                    InvokeNativeRaw(kNative_SET_CURRENT_CHAR_WEAPON, eqArgs, 3);
+                }
+            }
+
+            // Refund any hospital death fee so player keeps exact pre-checkpoint cash!
+            if (g_hasSavedCash)
+            {
+                uint32_t curCash = 0;
+                uint32_t scArgs[2] = { playerId, reinterpret_cast<uint32_t>(&curCash) };
+                if (InvokeNativeRaw(kNative_STORE_SCORE, scArgs, 2))
+                {
+                    int32_t diff = g_savedCash - static_cast<int32_t>(curCash);
+                    if (diff > 0 && diff <= 250000)
+                    {
+                        uint32_t asArgs[2] = { playerId, static_cast<uint32_t>(diff) };
+                        InvokeNativeRaw(kNative_ADD_SCORE, asArgs, 2);
+                    }
+                }
+            }
 
             // Restore exact clothing / ski mask / cash duffel bag!
             RestorePedOutfit(playerPedHandle, g_savedPlayerOutfit);
@@ -643,10 +702,13 @@ namespace
             g_pendingCar.z = act.targetZ;
             g_pendingCar.heading = act.targetHeading;
             g_pendingCar.requestedAtMs = nowMs;
+            g_pendingCarMissionStack = pMissionStack;
+            g_pendingCarAllies = act.allyStaticIndices;
         }
 
-        // 4. Warp mission allies right alongside Niko
+        // 4. Warp ALIVE mission allies alongside Niko — and DELETE allies who were already DEAD at the checkpoint (e.g. Michael after vault)!
         int warpedAllies = 0;
+        int deletedDeadAllies = 0;
         for (size_t i = 0; i < act.allyStaticIndices.size(); ++i)
         {
             int aIdx = act.allyStaticIndices[i];
@@ -656,6 +718,15 @@ namespace
                 uint32_t exists = 0;
                 if (InvokeNativeRaw(kNative_DOES_CHAR_EXIST, &allyHandle, 1, &exists) && exists != 0)
                 {
+                    if (g_savedAllyStateCaptured && i < 4 && !g_savedAllyAlive[i])
+                    {
+                        uint32_t delHandle = allyHandle;
+                        uint32_t delArg = reinterpret_cast<uint32_t>(&delHandle);
+                        InvokeNativeRaw(kNative_DELETE_CHAR, &delArg, 1);
+                        SafeWrite(reinterpret_cast<uint32_t*>(pMissionStack + aIdx * 4), 0u);
+                        ++deletedDeadAllies;
+                        continue;
+                    }
                     float offsetX = (i % 2 == 0) ? 1.5f : -1.5f;
                     float offsetY = (i < 2) ? 1.5f : -1.5f;
                     InvokeNativeRaw(kNative_CLEAR_CHAR_TASKS_IMMEDIATELY, &allyHandle, 1);
@@ -696,11 +767,11 @@ namespace
 
         if (logEvents)
         {
-            char buf[320]{};
+            char buf[340]{};
             std::snprintf(buf, sizeof(buf),
-                "PHONE RETRY STAGE JUMP [%s]: static[%d] -> stage=%d (written=%d) pos=(%.1f, %.1f, %.1f) allies=%d preloadedModels=%zu hp=%.0f arm=%.0f",
+                "PHONE RETRY STAGE JUMP [%s]: static[%d] -> stage=%d (written=%d) pos=(%.1f, %.1f, %.1f) allies=%d deadDeleted=%d preloadedModels=%zu hp=%.0f arm=%.0f",
                 act.missionName.c_str(), act.stageStaticIdx, act.targetStage, stageWritten ? 1 : 0,
-                act.targetX, act.targetY, act.targetZ, warpedAllies, act.preloadModels.size(), act.targetHealth, act.targetArmor);
+                act.targetX, act.targetY, act.targetZ, warpedAllies, deletedDeadAllies, act.preloadModels.size(), act.targetHealth, act.targetArmor);
             LogLine(buf);
         }
     }
@@ -1005,24 +1076,59 @@ namespace
             std::string curAudio = g_cpAudio.ReadActiveCue();
             if (!curAudio.empty())
                 g_lastMissionAudioCue = curAudio;
+            // Track pre-failure cash while alive for hospital-fee refund on early retries too
+            if (obs.gameValid && !obs.isWastedOrBusted && obs.health > 110.0f)
+            {
+                uint32_t pid = 0, cash = 0;
+                if (InvokeNativeRaw(kNative_GET_PLAYER_ID, nullptr, 0, &pid))
+                {
+                    uint32_t scArgs[2] = { pid, reinterpret_cast<uint32_t>(&cash) };
+                    if (InvokeNativeRaw(kNative_STORE_SCORE, scArgs, 2))
+                    {
+                        g_savedCash = static_cast<int32_t>(cash);
+                        g_hasSavedCash = true;
+                    }
+                }
+            }
         }
         else if (obs.loading)
         {
             g_savedAudioCueSection.clear();
             g_lastMissionAudioCue.clear();
+            g_savedAllyStateCaptured = false;
+            g_hasSavedCash = false;
+            g_savedEquippedWeapon = 0;
         }
 
         if (act.type == lcp::ActionType::StageCheckpointReached)
         {
-            // Capture exact clothing / ski mask / duffel bag for Niko & mission allies!
+            // Capture exact clothing/mask/bag, equipped weapon, cash, and ally alive/dead status!
             uint32_t pid = 0, pPedH = 0;
             if (InvokeNativeRaw(kNative_GET_PLAYER_ID, nullptr, 0, &pid))
             {
                 uint32_t gpc[2] = { pid, reinterpret_cast<uint32_t>(&pPedH) };
                 if (InvokeNativeRaw(kNative_GET_PLAYER_CHAR, gpc, 2) && pPedH != 0)
+                {
                     CapturePedOutfit(pPedH, g_savedPlayerOutfit);
+                    uint32_t eqWep = 0;
+                    uint32_t cwArgs[2] = { pPedH, reinterpret_cast<uint32_t>(&eqWep) };
+                    if (InvokeNativeRaw(kNative_GET_CURRENT_CHAR_WEAPON, cwArgs, 2))
+                        g_savedEquippedWeapon = eqWep;
+                }
+                uint32_t cash = 0;
+                uint32_t scArgs[2] = { pid, reinterpret_cast<uint32_t>(&cash) };
+                if (InvokeNativeRaw(kNative_STORE_SCORE, scArgs, 2))
+                {
+                    g_savedCash = static_cast<int32_t>(cash);
+                    g_hasSavedCash = true;
+                }
             }
-            for (int k = 0; k < 4; ++k) g_savedAllyOutfits[k] = PedOutfitSnapshot{};
+            for (int k = 0; k < 4; ++k)
+            {
+                g_savedAllyOutfits[k] = PedOutfitSnapshot{};
+                g_savedAllyAlive[k] = false;
+            }
+            g_savedAllyStateCaptured = false;
             if (pMissionStack >= 0x10000)
             {
                 std::vector<int> allies;
@@ -1031,14 +1137,23 @@ namespace
                     if (const auto* mc = g_engine.FindMissionConfig(act.missionName))
                         allies = mc->allyStaticIndices;
                 }
+                if (!allies.empty())
+                    g_savedAllyStateCaptured = true;
                 for (size_t i = 0; i < allies.size() && i < 4; ++i)
                 {
                     uint32_t allyH = 0;
                     if (SafeRead(reinterpret_cast<const uint32_t*>(pMissionStack + allies[i] * 4), allyH) && allyH != 0)
                     {
-                        uint32_t ex = 0;
+                        uint32_t ex = 0, isDead = 1;
                         if (InvokeNativeRaw(kNative_DOES_CHAR_EXIST, &allyH, 1, &ex) && ex != 0)
-                            CapturePedOutfit(allyH, g_savedAllyOutfits[i]);
+                        {
+                            InvokeNativeRaw(kNative_IS_CHAR_DEAD, &allyH, 1, &isDead);
+                            if (isDead == 0)
+                            {
+                                g_savedAllyAlive[i] = true;
+                                CapturePedOutfit(allyH, g_savedAllyOutfits[i]);
+                            }
+                        }
                     }
                 }
             }
@@ -1078,6 +1193,21 @@ namespace
                     uint32_t gpc[2] = { pid, reinterpret_cast<uint32_t>(&pPedH) };
                     if (InvokeNativeRaw(kNative_GET_PLAYER_CHAR, gpc, 2) && pPedH != 0)
                         wepCount = RestorePlayerWeapons(pPedH, act.targetWeapons);
+                    // Refund hospital death fee on early Phone Retry too!
+                    if (g_hasSavedCash)
+                    {
+                        uint32_t curCash = 0;
+                        uint32_t scArgs[2] = { pid, reinterpret_cast<uint32_t>(&curCash) };
+                        if (InvokeNativeRaw(kNative_STORE_SCORE, scArgs, 2))
+                        {
+                            int32_t diff = g_savedCash - static_cast<int32_t>(curCash);
+                            if (diff > 0 && diff <= 250000)
+                            {
+                                uint32_t asArgs[2] = { pid, static_cast<uint32_t>(diff) };
+                                InvokeNativeRaw(kNative_ADD_SCORE, asArgs, 2);
+                            }
+                        }
+                    }
                 }
             }
             // Also restore custom mission score (e.g. CUE_PM3_BANK_DRIVE) when retrying before Checkpoint #1!
@@ -1209,7 +1339,7 @@ namespace
                 " curThr=" + (g_ppCurrentThread ? "OK" : "MISS") +
                 " vtable=" + (gtaThreadVtable ? "OK" : "MISS") +
                 " helpBox=" + ((g_pHudHelpBox && g_fnSetHelpMessage) ? "OK" : "MISS") +
-                " natives=" + std::to_string(g_natives.size()) + "/30");
+                " natives=" + std::to_string(g_natives.size()) + "/37");
 
         if (!gtaThreadVtable || !g_ppThreadsElements || !g_pThreadsCount || g_natives.size() < 8)
         {
@@ -1252,7 +1382,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         g_startTime = std::chrono::steady_clock::now();
 
         g_cpAudio.Init();
-        LogLine("=== LibertyCheckpointsIV v3.6 loaded (Outfit/Mask/Bag Restore + Solid Black Retry Hold + Smooth 1.5s Fade-In) ===");
+        LogLine("=== LibertyCheckpointsIV v3.7 loaded (Full Save-State Parity: Dead-Ally Cleanup + Cash Refund + Equipped Weapon + Passengers) ===");
         LoadConfigFromDisk();
 
         g_running.store(true);
@@ -1277,7 +1407,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         else if (g_initThread.joinable())
             g_initThread.detach();
         g_cpAudio.Shutdown();
-        LogLine("=== LibertyCheckpointsIV v3.6 unloaded ===");
+        LogLine("=== LibertyCheckpointsIV v3.7 unloaded ===");
     }
     return TRUE;
 }
