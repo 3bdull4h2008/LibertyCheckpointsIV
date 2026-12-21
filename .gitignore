@@ -1,0 +1,16 @@
+# Never commit extracted Rockstar game assets (.sco / .bin)
+extracted_sco/
+*.sco
+*.img
+*.rpf
+
+# Build artifacts & temporary files
+build/
+nexus_release/*.zip
+*.obj
+*.lib
+*.exp
+*.pdb
+*.log
+*.exe
+.vs/
