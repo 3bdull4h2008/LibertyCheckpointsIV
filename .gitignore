@@ -14,3 +14,5 @@ nexus_release/*.zip
 *.log
 *.exe
 .vs/
+__pycache__/
+*.pyc
