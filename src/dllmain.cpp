@@ -53,7 +53,11 @@ namespace
     constexpr uint32_t kNative_LOAD_SCENE                   = 0x39F62BFBu;
     constexpr uint32_t kNative_DO_SCREEN_FADE_OUT           = 0x65DE621Cu;
     constexpr uint32_t kNative_DO_SCREEN_FADE_IN            = 0x04D72200u;
+    constexpr uint32_t kNative_IS_SCREEN_FADED_OUT          = 0x59EE3A11u;
     constexpr uint32_t kNative_CLEAR_HELP                   = 0x07244253u;
+    constexpr uint32_t kNative_GET_CHAR_DRAWABLE_VARIATION  = 0x1A1A6D83u;
+    constexpr uint32_t kNative_GET_CHAR_TEXTURE_VARIATION   = 0x3A7B78C5u;
+    constexpr uint32_t kNative_SET_CHAR_COMPONENT_VARIATION = 0x71A52973u;
     constexpr uint32_t kNative_DOES_CHAR_EXIST              = 0x46531797u;
     constexpr uint32_t kNative_CLEAR_CHAR_TASKS_IMMEDIATELY = 0x3C116620u;
     constexpr uint32_t kNative_SET_CHAR_HEALTH              = 0x575E2880u;
@@ -122,6 +126,19 @@ namespace
     SetHelpMessageFn g_fnSetHelpMessage = nullptr;
     int64_t g_helpClearAtMs = 0; // Auto-clear top-left help box after 3.5s!
     bool g_retryFadeHeld = false;
+    int64_t g_delayedFadeInAtMs = 0; // Hold black 450ms after warp so physics settles -> ZERO mid-air pop!
+    int g_delayedFadeInDurMs = 1500;
+    bool g_delayedFadeInShowHelp = true;
+
+    // Saved Ped clothing/props (Ski Mask, Cash Duffel Bag, Mission Outfits) for Niko + up to 4 allies!
+    struct PedOutfitSnapshot
+    {
+        bool valid = false;
+        uint32_t drawable[11] = {};
+        uint32_t texture[11] = {};
+    };
+    PedOutfitSnapshot g_savedPlayerOutfit{};
+    PedOutfitSnapshot g_savedAllyOutfits[4]{};
 
     // Non-blocking staged jump: preload all required mission models BEFORE writing m_pStack[stageIdx]!
     struct PendingModelPreload
@@ -301,8 +318,10 @@ namespace
         static const uint32_t kWanted[] = {
             kNative_GET_PLAYER_ID, kNative_GET_PLAYER_CHAR, kNative_SET_CHAR_COORDINATES,
             kNative_REQUEST_COLLISION_AT_POSN, kNative_LOAD_SCENE, kNative_DO_SCREEN_FADE_OUT,
-            kNative_DO_SCREEN_FADE_IN, kNative_CLEAR_HELP, kNative_DOES_CHAR_EXIST,
-            kNative_CLEAR_CHAR_TASKS_IMMEDIATELY, kNative_SET_CHAR_HEALTH, kNative_ADD_ARMOUR_TO_CHAR,
+            kNative_DO_SCREEN_FADE_IN, kNative_IS_SCREEN_FADED_OUT, kNative_CLEAR_HELP,
+            kNative_GET_CHAR_DRAWABLE_VARIATION, kNative_GET_CHAR_TEXTURE_VARIATION, kNative_SET_CHAR_COMPONENT_VARIATION,
+            kNative_DOES_CHAR_EXIST, kNative_CLEAR_CHAR_TASKS_IMMEDIATELY,
+            kNative_SET_CHAR_HEALTH, kNative_ADD_ARMOUR_TO_CHAR,
             kNative_ALTER_WANTED_LEVEL, kNative_APPLY_WANTED_LEVEL_NOW,
             kNative_GET_CHAR_WEAPON_IN_SLOT, kNative_GIVE_WEAPON_TO_CHAR,
             kNative_GET_TIME_OF_DAY, kNative_SET_TIME_OF_DAY,
@@ -430,6 +449,42 @@ namespace
         if (!SafeRead(reinterpret_cast<const uintptr_t*>(pPlayerInfo + g_offPlayerPed), pPed) || pPed < 0x10000)
             return 0;
         return pPed;
+    }
+
+    void CapturePedOutfit(uint32_t pedHandle, PedOutfitSnapshot& out)
+    {
+        out = PedOutfitSnapshot{};
+        if (pedHandle == 0) return;
+        for (uint32_t comp = 0; comp < 11; ++comp)
+        {
+            uint32_t args[2] = { pedHandle, comp };
+            uint32_t d = 0, t = 0;
+            InvokeNativeRaw(kNative_GET_CHAR_DRAWABLE_VARIATION, args, 2, &d);
+            InvokeNativeRaw(kNative_GET_CHAR_TEXTURE_VARIATION, args, 2, &t);
+            out.drawable[comp] = d;
+            out.texture[comp] = t;
+        }
+        out.valid = true;
+    }
+
+    void RestorePedOutfit(uint32_t pedHandle, const PedOutfitSnapshot& snap)
+    {
+        if (pedHandle == 0 || !snap.valid) return;
+        for (uint32_t comp = 0; comp < 11; ++comp)
+        {
+            uint32_t args[4] = { pedHandle, comp, snap.drawable[comp], snap.texture[comp] };
+            InvokeNativeRaw(kNative_SET_CHAR_COMPONENT_VARIATION, args, 4);
+        }
+    }
+
+    void KeepScreenBlackIfVisible()
+    {
+        uint32_t fadedOut = 0;
+        if (!InvokeNativeRaw(kNative_IS_SCREEN_FADED_OUT, nullptr, 0, &fadedOut) || fadedOut == 0)
+        {
+            uint32_t fade0 = 0;
+            InvokeNativeRaw(kNative_DO_SCREEN_FADE_OUT, &fade0, 1);
+        }
     }
 
     void CapturePlayerWeapons(uint32_t playerPedHandle, lcp::WeaponSlotData outSlots[8])
@@ -566,6 +621,9 @@ namespace
 
             if (act.restoreWeapons)
                 RestorePlayerWeapons(playerPedHandle, act.targetWeapons);
+
+            // Restore exact clothing / ski mask / cash duffel bag!
+            RestorePedOutfit(playerPedHandle, g_savedPlayerOutfit);
         }
 
         if (act.restoreTime && act.targetHour >= 0 && act.targetMinute >= 0)
@@ -608,6 +666,7 @@ namespace
                         FloatBits(act.targetZ)
                     };
                     InvokeNativeRaw(kNative_SET_CHAR_COORDINATES, atpArgs, 4);
+                    if (i < 4) RestorePedOutfit(allyHandle, g_savedAllyOutfits[i]);
                     ++warpedAllies;
                 }
             }
@@ -618,18 +677,20 @@ namespace
             reinterpret_cast<int32_t*>(pMissionStack + act.stageStaticIdx * 4),
             act.targetStage);
 
-        // 6. Smooth GTA IV native fade back in + authentic top-left Help Box + sync CutsceneScoreIV!
-        uint32_t fadeIn = static_cast<uint32_t>(fadeInMs);
-        InvokeNativeRaw(kNative_DO_SCREEN_FADE_IN, &fadeIn, 1);
-        g_retryFadeHeld = false;
+        // 6. Keep screen black for 450ms so physics settles Niko/allies on the ground (ZERO mid-air pop!),
+        //    then smoothly fade in over FadeInDurationMs (default 1500ms)!
+        KeepScreenBlackIfVisible();
+        g_retryFadeHeld = true;
+        g_delayedFadeInAtMs = nowMs + 450;
+        g_delayedFadeInDurMs = std::max(fadeInMs, 800);
+        g_delayedFadeInShowHelp = showHelp;
+
         if (!g_savedAudioCueSection.empty())
         {
             g_cpAudio.RequestRestoreCue(g_savedAudioCueSection);
             if (logEvents)
                 LogLine("AUDIO SYNC -> CutsceneScoreIV: Restoring [" + g_savedAudioCueSection + "]");
         }
-        if (showHelp)
-            ShowTopLeftHelpMessage(L"Checkpoint restored.", nowMs, true);
         if (subtleAudio)
             MessageBeep(MB_OK);
 
@@ -668,16 +729,27 @@ namespace
             ~CurThreadGuard() { if (active && slot) SafeWrite(slot, prev); }
         } curGuard{ g_ppCurrentThread, prevCurThread, patchedCurThread };
 
-        // Hold screen solid black on EVERY SINGLE FRAME during PendingStageJump / ModelPreload
-        // (with valid sm_CurrentThread and fadeTime=1ms so Stage 0 NEVER flashes Niko at mission start!)
-        if (g_retryFadeHeld || g_pendingJump.active)
-        {
-            uint32_t fade1 = 1;
-            InvokeNativeRaw(kNative_DO_SCREEN_FADE_OUT, &fade1, 1);
-        }
-
         int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - g_startTime).count();
+
+        // Hold screen solid black ONLY when not already faded out (never resets fade timer to transparent!)
+        if (g_retryFadeHeld || g_pendingJump.active || g_delayedFadeInAtMs > 0)
+        {
+            if (g_delayedFadeInAtMs > 0 && nowMs >= g_delayedFadeInAtMs)
+            {
+                uint32_t fadeIn = static_cast<uint32_t>(g_delayedFadeInDurMs);
+                InvokeNativeRaw(kNative_DO_SCREEN_FADE_IN, &fadeIn, 1);
+                g_delayedFadeInAtMs = 0;
+                g_retryFadeHeld = false;
+                if (g_delayedFadeInShowHelp)
+                    ShowTopLeftHelpMessage(L"Checkpoint restored.", nowMs, true);
+            }
+            else
+            {
+                KeepScreenBlackIfVisible();
+            }
+        }
+
         if (nowMs - g_lastTickMs < 20) return; // ~50Hz max tick rate
         g_lastTickMs = nowMs;
 
@@ -912,15 +984,13 @@ namespace
             stAfter = g_engine.GetState();
         }
 
-        // Keep screen smoothly black EVERY tick while Stage 0 spawns allies during Phone Retry!
-        // (Overrides Stage 0's own DO_SCREEN_FADE_IN so the player NEVER sees the start of the mission!)
+        // Keep screen smoothly black while Stage 0 spawns allies during Phone Retry!
         if (stAfter == lcp::EngineState::PendingStageJump)
         {
-            uint32_t fade0 = 0;
-            InvokeNativeRaw(kNative_DO_SCREEN_FADE_OUT, &fade0, 1);
+            KeepScreenBlackIfVisible();
             g_retryFadeHeld = true;
         }
-        else if (act.type != lcp::ActionType::ExecuteStageJump && g_retryFadeHeld)
+        else if (act.type != lcp::ActionType::ExecuteStageJump && g_retryFadeHeld && g_delayedFadeInAtMs == 0)
         {
             uint32_t fadeIn = static_cast<uint32_t>(fadeInMs);
             InvokeNativeRaw(kNative_DO_SCREEN_FADE_IN, &fadeIn, 1);
@@ -944,6 +1014,35 @@ namespace
 
         if (act.type == lcp::ActionType::StageCheckpointReached)
         {
+            // Capture exact clothing / ski mask / duffel bag for Niko & mission allies!
+            uint32_t pid = 0, pPedH = 0;
+            if (InvokeNativeRaw(kNative_GET_PLAYER_ID, nullptr, 0, &pid))
+            {
+                uint32_t gpc[2] = { pid, reinterpret_cast<uint32_t>(&pPedH) };
+                if (InvokeNativeRaw(kNative_GET_PLAYER_CHAR, gpc, 2) && pPedH != 0)
+                    CapturePedOutfit(pPedH, g_savedPlayerOutfit);
+            }
+            for (int k = 0; k < 4; ++k) g_savedAllyOutfits[k] = PedOutfitSnapshot{};
+            if (pMissionStack >= 0x10000)
+            {
+                std::vector<int> allies;
+                {
+                    std::lock_guard<std::mutex> lock(g_mutex);
+                    if (const auto* mc = g_engine.FindMissionConfig(act.missionName))
+                        allies = mc->allyStaticIndices;
+                }
+                for (size_t i = 0; i < allies.size() && i < 4; ++i)
+                {
+                    uint32_t allyH = 0;
+                    if (SafeRead(reinterpret_cast<const uint32_t*>(pMissionStack + allies[i] * 4), allyH) && allyH != 0)
+                    {
+                        uint32_t ex = 0;
+                        if (InvokeNativeRaw(kNative_DOES_CHAR_EXIST, &allyH, 1, &ex) && ex != 0)
+                            CapturePedOutfit(allyH, g_savedAllyOutfits[i]);
+                    }
+                }
+            }
+
             std::string curAudio = g_cpAudio.ReadActiveCue();
             g_savedAudioCueSection = !curAudio.empty() ? curAudio : g_lastMissionAudioCue;
             // Fallback for iconic Bank Heist shootout if CutsceneScoreIV hadn't published yet
@@ -1103,7 +1202,7 @@ namespace
                 " curThr=" + (g_ppCurrentThread ? "OK" : "MISS") +
                 " vtable=" + (gtaThreadVtable ? "OK" : "MISS") +
                 " helpBox=" + ((g_pHudHelpBox && g_fnSetHelpMessage) ? "OK" : "MISS") +
-                " natives=" + std::to_string(g_natives.size()) + "/26");
+                " natives=" + std::to_string(g_natives.size()) + "/30");
 
         if (!gtaThreadVtable || !g_ppThreadsElements || !g_pThreadsCount || g_natives.size() < 8)
         {
@@ -1146,7 +1245,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         g_startTime = std::chrono::steady_clock::now();
 
         g_cpAudio.Init();
-        LogLine("=== LibertyCheckpointsIV v3.5 loaded (CutsceneScoreIV Audio Sync + Instant Black Retry Hold) ===");
+        LogLine("=== LibertyCheckpointsIV v3.6 loaded (Outfit/Mask/Bag Restore + Solid Black Retry Hold + Smooth 1.5s Fade-In) ===");
         LoadConfigFromDisk();
 
         g_running.store(true);
@@ -1171,7 +1270,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         else if (g_initThread.joinable())
             g_initThread.detach();
         g_cpAudio.Shutdown();
-        LogLine("=== LibertyCheckpointsIV v3.5 unloaded ===");
+        LogLine("=== LibertyCheckpointsIV v3.6 unloaded ===");
     }
     return TRUE;
 }
