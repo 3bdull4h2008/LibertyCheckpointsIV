@@ -232,7 +232,8 @@ void TestRealIniFileParsesCleanlyWithZeroWarnings()
     std::vector<std::string> warnings;
     Config c = LoadConfigFile(R"(C:\Users\abdullah\.gemini\antigravity\scratch\LibertyCheckpointsIV\config\LibertyCheckpointsIV.ini)", &warnings);
     CHECK(warnings.empty(), "Production INI has zero warnings");
-    CHECK(c.missions.size() >= 90, "All 90+ audited GTA IV story missions loaded from INI");
+    CHECK(c.missions.size() >= 75, "All 75+ pure story missions loaded from INI (no ambient scripts)");
+    CHECK(c.missions.count("jacob3p") == 0, "Ambient script jacob3p excluded from INI");
     CHECK(c.missions["packie3"].stageStaticIdx == 740, "packie3 static[740] verified");
     CHECK(c.missions["packie3"].allyStaticIndices.size() == 3, "packie3 allies (Packie, Derrick, Michael) verified");
     ++g_passed;

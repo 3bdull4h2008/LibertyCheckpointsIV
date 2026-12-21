@@ -26,7 +26,8 @@ STORY_PREFIXES = (
 EXCLUDE_SUBSTRS = (
     'darts', 'drink', 'pool', 'show', 'strip', 'tenpin', 'suit', 'bomb',
     'phonegirl', 'introcut', 'wedtxts', 'fire', 'cleanup', 'aorb', 'friend',
-    'date', 'heli', 'boat', 'eat', 'cab', 'car', 'text', 'call', 'mail', 'help'
+    'date', 'heli', 'boat', 'eat', 'cab', 'car', 'text', 'call', 'mail', 'help',
+    'meetguy', 'appointment', 'queue'
 )
 
 TEARDOWN_NATIVES = {
@@ -45,6 +46,9 @@ def is_story_mission_sco(name_lower):
     if not any(base.startswith(p) for p in STORY_PREFIXES):
         return False
     if any(ex in base for ex in EXCLUDE_SUBSTRS):
+        return False
+    # Exclude ambient phone/ability helper scripts ending in 'p' or 'm' after a digit (e.g. jacob3p, roman8m, bell3p)
+    if len(base) >= 2 and base[-1] in ('p', 'm') and base[-2].isdigit():
         return False
     # Must contain at least one digit (e.g. roman1, packie3, finale2, ulp1)
     return any(ch.isdigit() for ch in base)

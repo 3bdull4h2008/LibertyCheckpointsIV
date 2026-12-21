@@ -458,13 +458,9 @@ namespace
 
             std::string loName = lcp::ToLower(lcp::Trim(std::string(nameBuf, len)));
             SafeRead(reinterpret_cast<const uint8_t*>(pThread + kOffMissionScript), isMission);
-
-            bool isMapped = false;
-            {
-                std::lock_guard<std::mutex> lock(g_mutex);
-                isMapped = (g_engine.FindMissionConfig(loName) != nullptr);
-            }
-            if (isMission == 0 && !isMapped) continue;
+            // STRICT GUARD: Only real active story missions have m_bMissionScript (+0x9C) == 1!
+            // Prevents background/ambient scripts (like jacob3p, roman8p) from ever hijacking mission tracking!
+            if (isMission == 0) continue;
 
             outThreadId = tid;
             outName = loName;
@@ -1504,7 +1500,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         g_startTime = std::chrono::steady_clock::now();
 
         g_cpAudio.Init();
-        LogLine("=== LibertyCheckpointsIV v3.9 loaded (True Rollback: Exact Weapons/Ammo + Car Colors + Weather + Cash + Ally State) ===");
+        LogLine("=== LibertyCheckpointsIV v3.9.3 loaded (Strict m_bMissionScript Guard + Full True Rollback) ===");
         LoadConfigFromDisk();
 
         g_running.store(true);
@@ -1529,7 +1525,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         else if (g_initThread.joinable())
             g_initThread.detach();
         g_cpAudio.Shutdown();
-        LogLine("=== LibertyCheckpointsIV v3.9 unloaded ===");
+        LogLine("=== LibertyCheckpointsIV v3.9.3 unloaded ===");
     }
     return TRUE;
 }
