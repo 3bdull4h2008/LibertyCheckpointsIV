@@ -187,26 +187,45 @@ void TestLoadingScreenWipesCheckpoints()
     ++g_passed;
 }
 
-void TestNonMappedMissionStillGetsPhoneRetryLoadoutRestore()
+void TestRepeatableSideActivityIsCompletelyIgnored()
 {
     StageCheckpointEngine eng(MakePackie3Config());
-    auto m = MakeObs(1000, "roman1", 50, 0);
+    // Repeatable side activity / date / race (not in story mission config)
+    auto m = MakeObs(1000, "date_michelle", 50, 0);
     m.hasStageValue = false;
     m.armor = 75.0f;
     eng.Tick(m);
 
-    m.nowMs = 3000; m.isWastedOrBusted = true;
+    // Date ends (passed or cancelled)
+    GameObservation ended{};
+    ended.nowMs = 4000; ended.gameValid = true; ended.missionActive = false;
+    eng.Tick(ended);
+
+    // Player starts another date 10 seconds later -> MUST NOT trigger RestoreLoadoutOnly or roll back cash/weapons!
+    auto nextDate = MakeObs(14000, "date_michelle", 51, 0);
+    nextDate.hasStageValue = false;
+    nextDate.armor = 0.0f;
+    auto act = eng.Tick(nextDate);
+    CHECK(act.type == ActionType::None, "Repeatable side activities/dates are 100% ignored!");
+    ++g_passed;
+}
+
+void TestStoryMissionFailedBeforeCheckpoint1StillRestoresLoadout()
+{
+    StageCheckpointEngine eng(MakePackie3Config());
+    // Story mission ("packie3") fails in Stage 2 (before Checkpoint #1 Stage 3)
+    auto m = MakeObs(1000, "packie3", 50, 2);
+    m.armor = 75.0f;
     eng.Tick(m);
 
     GameObservation ended{};
     ended.nowMs = 4000; ended.gameValid = true; ended.missionActive = false;
     eng.Tick(ended);
 
-    auto retry = MakeObs(8000, "roman1", 51, 0);
-    retry.hasStageValue = false;
+    auto retry = MakeObs(8000, "packie3", 51, 0);
     retry.armor = 0.0f;
     auto act = eng.Tick(retry);
-    CHECK(act.type == ActionType::RestoreLoadoutOnly, "Unmapped mission still gets Phone Retry loadout restore");
+    CHECK(act.type == ActionType::RestoreLoadoutOnly, "Story mission early retry restores loadout");
     CHECK(std::fabs(act.targetArmor - 75.0f) < 0.01f, "Restores 75 armor");
     ++g_passed;
 }
@@ -232,8 +251,10 @@ void TestRealIniFileParsesCleanlyWithZeroWarnings()
     std::vector<std::string> warnings;
     Config c = LoadConfigFile(R"(C:\Users\abdullah\.gemini\antigravity\scratch\LibertyCheckpointsIV\config\LibertyCheckpointsIV.ini)", &warnings);
     CHECK(warnings.empty(), "Production INI has zero warnings");
-    CHECK(c.missions.size() >= 75, "All 75+ pure story missions loaded from INI (no ambient scripts)");
+    CHECK(c.missions.size() >= 60, "All 60+ verified pure story missions loaded from INI");
     CHECK(c.missions.count("jacob3p") == 0, "Ambient script jacob3p excluded from INI");
+    CHECK(c.missions.count("michelle1") == 0, "Date script michelle1 excluded from INI");
+    CHECK(c.missions.count("bernie1") == 0 || c.missions["bernie1"].stageStaticIdx >= 400, "No shared header static[98] false positives");
     CHECK(c.missions["packie3"].stageStaticIdx == 740, "packie3 static[740] verified");
     CHECK(c.missions["packie3"].allyStaticIndices.size() == 3, "packie3 allies (Packie, Derrick, Michael) verified");
     ++g_passed;
@@ -302,12 +323,13 @@ int main()
     TestPhoneRetryJumpsDirectlyToSavedStageAfterStage0Init();
     TestShiftKeyForcesFullRestartFromStage0();
     TestLoadingScreenWipesCheckpoints();
-    TestNonMappedMissionStillGetsPhoneRetryLoadoutRestore();
+    TestRepeatableSideActivityIsCompletelyIgnored();
+    TestStoryMissionFailedBeforeCheckpoint1StillRestoresLoadout();
     TestCRC32CorruptionRejected();
     TestRealIniFileParsesCleanlyWithZeroWarnings();
     TestRefillHealthAndArmorIniOptionsAndFullStateRestore();
     TestFailureInFinalStageStillRetriesFinalStage();
 
-    std::cout << "LibertyCheckpointsIV v3.9.1 Unit Tests: " << g_passed << " passed, " << g_failed << " failed.\n";
+    std::cout << "LibertyCheckpointsIV v4.0 Unit Tests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return (g_failed == 0) ? 0 : 1;
 }

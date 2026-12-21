@@ -21,8 +21,12 @@ OUT_INI = r'C:\Users\abdullah\.gemini\antigravity\scratch\LibertyCheckpointsIV\c
 STORY_PREFIXES = (
     'roman', 'vlad', 'jacob', 'faustin', 'brucie', 'manny', 'elizabeta',
     'playboy', 'dwayne', 'packie', 'ray', 'francis', 'derrick', 'gerry',
-    'bernie', 'bell', 'jimmy', 'gambetti', 'ulp', 'finale', 'dimitri', 'michelle'
+    'bernie', 'bell', 'jimmy', 'gambetti', 'ulp', 'finale', 'dimitri'
 )
+EXCLUDE_EXACT = {
+    'roman1',     # Intro drive (no combat / no phone retry)
+    'michelle1',  # First date (bowling/funfair)
+}
 EXCLUDE_SUBSTRS = (
     'darts', 'drink', 'pool', 'show', 'strip', 'tenpin', 'suit', 'bomb',
     'phonegirl', 'introcut', 'wedtxts', 'fire', 'cleanup', 'aorb', 'friend',
@@ -43,6 +47,8 @@ def is_story_mission_sco(name_lower):
     if not name_lower.endswith('.sco'):
         return False
     base = name_lower[:-4]
+    if base in EXCLUDE_EXACT:
+        return False
     if not any(base.startswith(p) for p in STORY_PREFIXES):
         return False
     if any(ex in base for ex in EXCLUDE_SUBSTRS):
@@ -112,7 +118,9 @@ def audit_sco(base_name, raw, key):
         return None
 
     insns = disasm_range(code)
-    # Find largest static-driven SWITCH (main mission_stage switch)
+    # Find largest static-driven SWITCH that is a REAL progressing mission_stage variable:
+    # Rule A: staticIdx >= 400 (excludes shared Rockstar header variables like static[98]!)
+    # Rule B: REF_SET write count >= cnt - 2 (proves the variable actually advances through mission stages!)
     candidates = []
     for idx, (a, m, arg) in enumerate(insns):
         if m == 'SWITCH' and idx >= 3 and insns[idx - 1][1] == 'REF_GET' and insns[idx - 2][1] == 'GET_STATIC_P':
@@ -122,7 +130,13 @@ def audit_sco(base_name, raw, key):
                     svar = int(insns[idx - 3][2])
                 except ValueError:
                     continue
-                if 0 <= svar < static_cnt:
+                if svar < 400 or svar >= static_cnt:
+                    continue
+                wcnt = sum(
+                    1 for j in range(2, len(insns))
+                    if insns[j][1] == 'REF_SET' and insns[j - 1][1] == 'GET_STATIC_P' and insns[j - 2][2] == str(svar)
+                )
+                if wcnt >= max(4, cnt - 2):
                     candidates.append((cnt, a, svar))
     if not candidates:
         return None

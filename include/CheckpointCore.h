@@ -602,10 +602,10 @@ namespace lcp
                 wasWastedDuringMission_ = false;
                 highestStageSeen_ = -1;
 
-                if (isPhoneRetry)
+                if (isPhoneRetry && mc != nullptr)
                 {
                     if (cfg_.phoneRetryStageJump &&
-                        mc && mc->enabled &&
+                        mc->enabled &&
                         failedCp_.VerifyIntegrity() &&
                         failedCp_.sessionId == sessionId_ &&
                         std::string(failedCp_.missionName) == mName)
@@ -617,7 +617,9 @@ namespace lcp
                     }
                     else if (cfg_.phoneRetryLoadoutRestore)
                     {
-                        // Non-mapped mission (or failed before Checkpoint #1): still restore armor/health cleanly!
+                        // Verified story mission failed before Checkpoint #1 (or stage-jump disabled):
+                        // restore armor/health/weapons cleanly!
+                        // NOTE: Repeatable side activities / dates / races (mc == nullptr) are NEVER touched!
                         state_ = EngineState::MissionActive;
                         failedCp_ = StageCheckpointSnapshot{};
                         failedMissionName_.clear();
@@ -635,7 +637,7 @@ namespace lcp
                             act.restoreWeapons = true;
                             std::memcpy(act.targetWeapons, lastWeaponsBeforeFail_, sizeof(act.targetWeapons));
                         }
-                        act.reason = "Native Phone Retry -> restored loadout";
+                        act.reason = "Native Phone Retry -> restored story mission loadout";
                         return act;
                     }
                 }
