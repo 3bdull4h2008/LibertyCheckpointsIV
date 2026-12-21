@@ -68,7 +68,9 @@ namespace
     constexpr uint32_t kNative_WARP_CHAR_INTO_CAR_PASSENGER = 0x172376FEu;
     constexpr uint32_t kNative_CLEAR_CHAR_TASKS_IMMEDIATELY = 0x3C116620u;
     constexpr uint32_t kNative_SET_CHAR_HEALTH              = 0x575E2880u;
+    constexpr uint32_t kNative_GET_CHAR_HEALTH              = 0x4B6C2256u;
     constexpr uint32_t kNative_ADD_ARMOUR_TO_CHAR           = 0x1C623537u;
+    constexpr uint32_t kNative_GET_CHAR_ARMOUR              = 0x3C756E54u;
     constexpr uint32_t kNative_ALTER_WANTED_LEVEL           = 0x60C80EC9u;
     constexpr uint32_t kNative_APPLY_WANTED_LEVEL_NOW       = 0x705A6ED9u;
     constexpr uint32_t kNative_GET_CHAR_WEAPON_IN_SLOT      = 0x74EC7580u;
@@ -148,6 +150,10 @@ namespace
     PedOutfitSnapshot g_savedAllyOutfits[4]{};
     bool g_savedAllyStateCaptured = false;
     bool g_savedAllyAlive[4] = { true, true, true, true };
+    uint32_t g_savedAllyHealth[4] = { 0, 0, 0, 0 };
+    uint32_t g_savedAllyArmor[4] = { 0, 0, 0, 0 };
+    int32_t g_stagePeakWantedLevel = 0; // Tracks highest wanted level reached in current checkpoint stage!
+    int32_t g_delayedWantedLevel = 0;   // Re-applied after 450ms settle so Stage 0 never wipes stars!
     bool g_hasSavedCash = false;
     int32_t g_savedCash = 0;
     uint32_t g_savedEquippedWeapon = 0;
@@ -338,7 +344,8 @@ namespace
             kNative_STORE_SCORE, kNative_ADD_SCORE,
             kNative_GET_CURRENT_CHAR_WEAPON, kNative_SET_CURRENT_CHAR_WEAPON, kNative_WARP_CHAR_INTO_CAR_PASSENGER,
             kNative_CLEAR_CHAR_TASKS_IMMEDIATELY,
-            kNative_SET_CHAR_HEALTH, kNative_ADD_ARMOUR_TO_CHAR,
+            kNative_SET_CHAR_HEALTH, kNative_GET_CHAR_HEALTH,
+            kNative_ADD_ARMOUR_TO_CHAR, kNative_GET_CHAR_ARMOUR,
             kNative_ALTER_WANTED_LEVEL, kNative_APPLY_WANTED_LEVEL_NOW,
             kNative_GET_CHAR_WEAPON_IN_SLOT, kNative_GIVE_WEAPON_TO_CHAR,
             kNative_GET_TIME_OF_DAY, kNative_SET_TIME_OF_DAY,
@@ -648,9 +655,12 @@ namespace
                 SafeWrite(reinterpret_cast<float*>(pPed + g_offPedArmour), act.targetArmor);
             }
 
-            if (act.targetWantedLevel > 0)
+            // Use the higher of saved checkpoint wanted level or peak wanted level seen during that stage!
+            int32_t wantStars = std::max(act.targetWantedLevel, g_stagePeakWantedLevel);
+            g_delayedWantedLevel = wantStars;
+            if (wantStars > 0)
             {
-                uint32_t wArgs[2] = { playerId, static_cast<uint32_t>(act.targetWantedLevel) };
+                uint32_t wArgs[2] = { playerId, static_cast<uint32_t>(wantStars) };
                 InvokeNativeRaw(kNative_ALTER_WANTED_LEVEL, wArgs, 2);
                 InvokeNativeRaw(kNative_APPLY_WANTED_LEVEL_NOW, &playerId, 1);
             }
@@ -737,7 +747,21 @@ namespace
                         FloatBits(act.targetZ)
                     };
                     InvokeNativeRaw(kNative_SET_CHAR_COORDINATES, atpArgs, 4);
-                    if (i < 4) RestorePedOutfit(allyHandle, g_savedAllyOutfits[i]);
+                    if (i < 4)
+                    {
+                        RestorePedOutfit(allyHandle, g_savedAllyOutfits[i]);
+                        // Restore ally's mission health & armor (e.g. Packie/Derrick 375..1000 HP + armor!)
+                        if (g_savedAllyHealth[i] >= 150)
+                        {
+                            uint32_t ahArgs[2] = { allyHandle, g_savedAllyHealth[i] };
+                            InvokeNativeRaw(kNative_SET_CHAR_HEALTH, ahArgs, 2);
+                        }
+                        if (g_savedAllyArmor[i] > 0)
+                        {
+                            uint32_t aaArgs[2] = { allyHandle, g_savedAllyArmor[i] };
+                            InvokeNativeRaw(kNative_ADD_ARMOUR_TO_CHAR, aaArgs, 2);
+                        }
+                    }
                     ++warpedAllies;
                 }
             }
@@ -808,6 +832,18 @@ namespace
         {
             if (g_delayedFadeInAtMs > 0 && nowMs >= g_delayedFadeInAtMs)
             {
+                // Re-apply Wanted Level right after Stage 0 settles so stars are 100% preserved!
+                if (g_delayedWantedLevel > 0)
+                {
+                    uint32_t pid = 0;
+                    if (InvokeNativeRaw(kNative_GET_PLAYER_ID, nullptr, 0, &pid))
+                    {
+                        uint32_t wArgs[2] = { pid, static_cast<uint32_t>(g_delayedWantedLevel) };
+                        InvokeNativeRaw(kNative_ALTER_WANTED_LEVEL, wArgs, 2);
+                        InvokeNativeRaw(kNative_APPLY_WANTED_LEVEL_NOW, &pid, 1);
+                    }
+                    g_delayedWantedLevel = 0;
+                }
                 uint32_t fadeIn = static_cast<uint32_t>(g_delayedFadeInDurMs);
                 InvokeNativeRaw(kNative_DO_SCREEN_FADE_IN, &fadeIn, 1);
                 g_delayedFadeInAtMs = 0;
@@ -945,6 +981,12 @@ namespace
                 if (SafeRead(reinterpret_cast<const int32_t*>(pPedPlayerInfo + g_offWantedLevel), wanted) && wanted >= 0 && wanted <= 6)
                     obs.wantedLevel = wanted;
             }
+            if (obs.wantedLevel == 0 && pPlayerInfo >= 0x10000)
+            {
+                int32_t wanted2 = 0;
+                if (SafeRead(reinterpret_cast<const int32_t*>(pPlayerInfo + g_offWantedLevel), wanted2) && wanted2 >= 1 && wanted2 <= 6)
+                    obs.wantedLevel = wanted2;
+            }
 
             uintptr_t pMat = 0;
             if (SafeRead(reinterpret_cast<const uintptr_t*>(pPed + 0x20), pMat) && pMat >= 0x10000)
@@ -1076,6 +1118,8 @@ namespace
             std::string curAudio = g_cpAudio.ReadActiveCue();
             if (!curAudio.empty())
                 g_lastMissionAudioCue = curAudio;
+            if (obs.wantedLevel > g_stagePeakWantedLevel)
+                g_stagePeakWantedLevel = obs.wantedLevel;
             // Track pre-failure cash while alive for hospital-fee refund on early retries too
             if (obs.gameValid && !obs.isWastedOrBusted && obs.health > 110.0f)
             {
@@ -1098,11 +1142,14 @@ namespace
             g_savedAllyStateCaptured = false;
             g_hasSavedCash = false;
             g_savedEquippedWeapon = 0;
+            g_stagePeakWantedLevel = 0;
+            g_delayedWantedLevel = 0;
         }
 
         if (act.type == lcp::ActionType::StageCheckpointReached)
         {
-            // Capture exact clothing/mask/bag, equipped weapon, cash, and ally alive/dead status!
+            g_stagePeakWantedLevel = obs.wantedLevel;
+            // Capture exact clothing/mask/bag, equipped weapon, cash, and ally alive/dead + health/armor status!
             uint32_t pid = 0, pPedH = 0;
             if (InvokeNativeRaw(kNative_GET_PLAYER_ID, nullptr, 0, &pid))
             {
@@ -1127,6 +1174,8 @@ namespace
             {
                 g_savedAllyOutfits[k] = PedOutfitSnapshot{};
                 g_savedAllyAlive[k] = false;
+                g_savedAllyHealth[k] = 0;
+                g_savedAllyArmor[k] = 0;
             }
             g_savedAllyStateCaptured = false;
             if (pMissionStack >= 0x10000)
@@ -1152,6 +1201,13 @@ namespace
                             {
                                 g_savedAllyAlive[i] = true;
                                 CapturePedOutfit(allyH, g_savedAllyOutfits[i]);
+                                uint32_t aHp = 0, aArm = 0;
+                                uint32_t ghArgs[2] = { allyH, reinterpret_cast<uint32_t>(&aHp) };
+                                uint32_t gaArgs[2] = { allyH, reinterpret_cast<uint32_t>(&aArm) };
+                                if (InvokeNativeRaw(kNative_GET_CHAR_HEALTH, ghArgs, 2))
+                                    g_savedAllyHealth[i] = aHp;
+                                if (InvokeNativeRaw(kNative_GET_CHAR_ARMOUR, gaArgs, 2))
+                                    g_savedAllyArmor[i] = aArm;
                             }
                         }
                     }
@@ -1339,7 +1395,7 @@ namespace
                 " curThr=" + (g_ppCurrentThread ? "OK" : "MISS") +
                 " vtable=" + (gtaThreadVtable ? "OK" : "MISS") +
                 " helpBox=" + ((g_pHudHelpBox && g_fnSetHelpMessage) ? "OK" : "MISS") +
-                " natives=" + std::to_string(g_natives.size()) + "/37");
+                " natives=" + std::to_string(g_natives.size()) + "/39");
 
         if (!gtaThreadVtable || !g_ppThreadsElements || !g_pThreadsCount || g_natives.size() < 8)
         {
@@ -1382,7 +1438,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         g_startTime = std::chrono::steady_clock::now();
 
         g_cpAudio.Init();
-        LogLine("=== LibertyCheckpointsIV v3.7 loaded (Full Save-State Parity: Dead-Ally Cleanup + Cash Refund + Equipped Weapon + Passengers) ===");
+        LogLine("=== LibertyCheckpointsIV v3.8 loaded (Wanted Peak + Ally HP/Armor + Dead-Ally Cleanup + Cash Refund) ===");
         LoadConfigFromDisk();
 
         g_running.store(true);
@@ -1407,7 +1463,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         else if (g_initThread.joinable())
             g_initThread.detach();
         g_cpAudio.Shutdown();
-        LogLine("=== LibertyCheckpointsIV v3.7 unloaded ===");
+        LogLine("=== LibertyCheckpointsIV v3.8 unloaded ===");
     }
     return TRUE;
 }
