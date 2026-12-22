@@ -100,10 +100,14 @@ def analyze_stage_block(insns):
                 sidx = int(insns[j - 1][2])
             except ValueError:
                 continue
+            # Track both scalar statics (GET_STATIC_P -> REF_GET/SET) and static arrays/structs
+            # (GET_STATIC_P -> GET_FRAME_P/IADD -> REF_GET/SET) so skipped enemy/vehicle arrays are caught!
             nxt = insns[j + 1][1]
-            if nxt in ('REF_SET', 'REF_PEEK_SET'):
+            nxt2 = insns[j + 2][1] if j + 2 < len(insns) else ''
+            nxt3 = insns[j + 3][1] if j + 3 < len(insns) else ''
+            if nxt in ('REF_SET', 'REF_PEEK_SET') or (nxt in ('GET_FRAME_P', 'IADD') and nxt2 in ('REF_SET', 'REF_PEEK_SET')) or (nxt == 'GET_FRAME_P' and nxt2 == 'PUSH_S' and nxt3 == 'IADD'):
                 writes.add(sidx)
-            elif nxt == 'REF_GET':
+            elif nxt == 'REF_GET' or (nxt in ('GET_FRAME_P', 'IADD') and nxt2 == 'REF_GET'):
                 if sidx not in writes:
                     reads_before_write.add(sidx)
     return writes, reads_before_write, native_cnt, has_teardown
@@ -238,9 +242,9 @@ def audit_sco(base_name, raw, key):
         if len(allies) > 4:
             allies = allies[:4]
 
+    # Never manually override the formal Def-Use auditor's safe milestones!
+    # Any stage with cross_deps > 1 depends on enemies/objects/AI spawned in a skipped stage.
     init_done_stage = 1
-    if base_name == 'finale1a':
-        milestones = [4, 5, 6, 7]
 
     return {
         'name': base_name,
