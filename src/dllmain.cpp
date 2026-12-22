@@ -100,6 +100,11 @@ namespace
     constexpr uint32_t kNative_DISPLAY_RADAR                = 0x17920FA7u;
     constexpr uint32_t kNative_SET_WIDESCREEN_BORDERS       = 0x06C71148u;
     constexpr uint32_t kNative_GET_CHAR_COORDINATES         = 0x2B5C06E6u;
+    constexpr uint32_t kNative_GET_KEY_FOR_CHAR_IN_ROOM     = 0x266D0801u;
+    constexpr uint32_t kNative_SET_ROOM_FOR_CHAR_BY_KEY     = 0x620C26D8u;
+    constexpr uint32_t kNative_GET_INTERIOR_AT_COORDS       = 0x29216610u;
+    constexpr uint32_t kNative_ACTIVATE_INTERIOR            = 0x66DD4F67u;
+    constexpr uint32_t kNative_LOAD_SCENE_FOR_ROOM_BY_KEY   = 0x6E904C1Au;
 
     // Verified GtaThread offsets (from GtaThread::Reset 0xb82830 & scrThread::Run 0x86d122)
     constexpr uint32_t kOffThreadId      = 0x04;
@@ -174,6 +179,8 @@ namespace
     uint32_t g_savedAllyArmor[4] = { 0, 0, 0, 0 };
     bool g_savedAllyHasPos[4] = { false, false, false, false };
     float g_savedAllyX[4] = {}, g_savedAllyY[4] = {}, g_savedAllyZ[4] = {};
+    uint32_t g_savedPlayerRoomKey = 0;
+    uint32_t g_savedAllyRoomKey[4] = { 0, 0, 0, 0 };
     int32_t g_stagePeakWantedLevel = 0; // Tracks highest wanted level reached in current checkpoint stage!
     int32_t g_delayedWantedLevel = 0;   // Re-applied after 450ms settle so Stage 0 never wipes stars!
     bool g_hasSavedCash = false;
@@ -386,7 +393,9 @@ namespace
             kNative_CREATE_CAR, kNative_SET_CAR_HEADING, kNative_WARP_CHAR_INTO_CAR,
             kNative_SET_PLAYER_CONTROL, kNative_ACTIVATE_SCRIPTED_CAMS, kNative_DESTROY_ALL_CAMS,
             kNative_DISPLAY_HUD, kNative_DISPLAY_RADAR, kNative_SET_WIDESCREEN_BORDERS,
-            kNative_GET_CHAR_COORDINATES
+            kNative_GET_CHAR_COORDINATES,
+            kNative_GET_KEY_FOR_CHAR_IN_ROOM, kNative_SET_ROOM_FOR_CHAR_BY_KEY,
+            kNative_GET_INTERIOR_AT_COORDS, kNative_ACTIVATE_INTERIOR, kNative_LOAD_SCENE_FOR_ROOM_BY_KEY
         };
 
         auto isWanted = [](uint32_t h) {
@@ -763,9 +772,31 @@ namespace
 
         if (playerPedHandle != 0)
         {
+            // Activate high-detail MLO interior & room geometry if checkpoint is inside a building/warehouse/garage!
+            uint32_t interiorId = 0;
+            uint32_t giArgs[4] = {
+                FloatBits(act.targetX), FloatBits(act.targetY), FloatBits(act.targetZ),
+                reinterpret_cast<uint32_t>(&interiorId)
+            };
+            if (InvokeNativeRaw(kNative_GET_INTERIOR_AT_COORDS, giArgs, 4) && interiorId != 0)
+            {
+                uint32_t actIntArgs[2] = { interiorId, 1u };
+                InvokeNativeRaw(kNative_ACTIVATE_INTERIOR, actIntArgs, 2);
+                if (g_savedPlayerRoomKey != 0)
+                {
+                    uint32_t lsrArgs[2] = { interiorId, g_savedPlayerRoomKey };
+                    InvokeNativeRaw(kNative_LOAD_SCENE_FOR_ROOM_BY_KEY, lsrArgs, 2);
+                }
+            }
+
             InvokeNativeRaw(kNative_CLEAR_CHAR_TASKS_IMMEDIATELY, &playerPedHandle, 1);
             uint32_t tpArgs[4] = { playerPedHandle, FloatBits(act.targetX), FloatBits(act.targetY), FloatBits(act.targetZ) };
             InvokeNativeRaw(kNative_SET_CHAR_COORDINATES, tpArgs, 4);
+            if (g_savedPlayerRoomKey != 0)
+            {
+                uint32_t srArgs[2] = { playerPedHandle, g_savedPlayerRoomKey };
+                InvokeNativeRaw(kNative_SET_ROOM_FOR_CHAR_BY_KEY, srArgs, 2);
+            }
 
             uint32_t hpArgs[2] = { playerPedHandle, static_cast<uint32_t>(act.targetHealth) };
             InvokeNativeRaw(kNative_SET_CHAR_HEALTH, hpArgs, 2);
@@ -891,6 +922,11 @@ namespace
                         FloatBits(az)
                     };
                     InvokeNativeRaw(kNative_SET_CHAR_COORDINATES, atpArgs, 4);
+                    if (i < 4 && g_savedAllyRoomKey[i] != 0)
+                    {
+                        uint32_t asrArgs[2] = { allyHandle, g_savedAllyRoomKey[i] };
+                        InvokeNativeRaw(kNative_SET_ROOM_FOR_CHAR_BY_KEY, asrArgs, 2);
+                    }
                     if (i < 4)
                     {
                         RestorePedOutfit(allyHandle, g_savedAllyOutfits[i]);
@@ -1417,6 +1453,12 @@ namespace
                     g_hasSavedCash = true;
                 }
             }
+            g_savedPlayerRoomKey = 0;
+            if (pPedH != 0)
+            {
+                uint32_t rkArgs[2] = { pPedH, reinterpret_cast<uint32_t>(&g_savedPlayerRoomKey) };
+                InvokeNativeRaw(kNative_GET_KEY_FOR_CHAR_IN_ROOM, rkArgs, 2);
+            }
             for (int k = 0; k < 4; ++k)
             {
                 g_savedAllyOutfits[k] = PedOutfitSnapshot{};
@@ -1425,6 +1467,7 @@ namespace
                 g_savedAllyArmor[k] = 0;
                 g_savedAllyHasPos[k] = false;
                 g_savedAllyX[k] = g_savedAllyY[k] = g_savedAllyZ[k] = 0.0f;
+                g_savedAllyRoomKey[k] = 0;
             }
             g_savedAllyStateCaptured = false;
             if (pMissionStack >= 0x10000)
@@ -1473,6 +1516,8 @@ namespace
                                     g_savedAllyY[i] = ay;
                                     g_savedAllyZ[i] = az + 0.15f;
                                 }
+                                uint32_t arkArgs[2] = { allyH, reinterpret_cast<uint32_t>(&g_savedAllyRoomKey[i]) };
+                                InvokeNativeRaw(kNative_GET_KEY_FOR_CHAR_IN_ROOM, arkArgs, 2);
                             }
                         }
                     }
