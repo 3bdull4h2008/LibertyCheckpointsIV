@@ -48,11 +48,8 @@ PARTNER_VOICES = {
     'BRUCIE', 'DWAYNE', 'PLAYBOY', 'BERNIE', 'GERRY', 'MANNY', 'RAY',
 }
 
-# Only keep proven unmapped 8-car VIP convoy (Entourage) disabled; all other multi-stage story missions are enabled
-# and guarded at runtime by the 6-second instant-fail circuit breaker.
-FORCE_DISABLE_MISSIONS = {
-    'gambetti1',
-}
+# All multi-stage story missions enabled (runtime 6-second instant-fail circuit breaker prevents any fail loop).
+FORCE_DISABLE_MISSIONS = set()
 
 def is_story_mission_sco(name_lower):
     if not name_lower.endswith('.sco'):

@@ -258,7 +258,7 @@ void TestRealIniFileParsesCleanlyWithZeroWarnings()
     CHECK(c.missions["bernie1"].stageStaticIdx == 98, "bernie1 dominant-span static[98] template verified");
     CHECK(c.missions["finale1a"].enabled && c.missions["finale1a"].stageStaticIdx == 2713 && !c.missions["finale1a"].allyStaticIndices.empty(), "finale1a enabled with static[2713] and Phil Bell ally mapped");
     CHECK(c.missions["finale2"].enabled && c.missions["finale2"].stageStaticIdx == 2976, "finale2 enabled and static[2976] verified");
-    CHECK(!c.missions["gambetti1"].enabled, "gambetti1 VIP convoy safely disabled for stage-jump");
+    CHECK(c.missions["gambetti1"].enabled && c.missions["gambetti1"].stageStaticIdx == 558, "gambetti1 enabled and static[558] verified");
     CHECK(c.missions["packie3"].stageStaticIdx == 740, "packie3 static[740] verified");
     CHECK(c.missions["packie3"].allyStaticIndices.size() == 3, "packie3 allies (Packie, Derrick, Michael) verified");
     ++g_passed;
