@@ -40,6 +40,18 @@ TEARDOWN_NATIVES = {
 
 KNOWN_ALLIES = {
     'packie3': [1530, 1531, 1532],
+    'finale1a': [2719], # Phil Bell
+}
+
+PARTNER_VOICES = {
+    'BELL', 'PACKIE', 'DERRICK', 'MICHAEL', 'ROMAN', 'JACOB', 'LJ',
+    'BRUCIE', 'DWAYNE', 'PLAYBOY', 'BERNIE', 'GERRY', 'MANNY', 'RAY',
+}
+
+# Only keep proven unmapped 8-car VIP convoy (Entourage) disabled; all other multi-stage story missions are enabled
+# and guarded at runtime by the 6-second instant-fail circuit breaker.
+FORCE_DISABLE_MISSIONS = {
+    'gambetti1',
 }
 
 def is_story_mission_sco(name_lower):
@@ -212,25 +224,40 @@ def audit_sco(base_name, raw, key):
     if len(preload_models) > 24:
         preload_models = preload_models[:24]
 
-    # Rule 7: Precise Escort / Convoy / VIP-Abandonment safety filter!
-    # Auto-disable stage jumping ONLY for unmapped missions that explicitly fail on VIP/convoy abandonment
-    # (like Entourage / gambetti1 or Tunnel of Death / derrick3). Regular combat/finale missions that
-    # spawn enemy cars or have a chase target stay enabled (protected at runtime by the 6s circuit breaker).
-    all_strs_upper = ' '.join(arg.upper() for _, m, arg in insns if m == 'PUSH_STR')
-    escort_keywords = ('LEFTVIP', 'LEFT_BEHIND', 'CONVOY', 'ABANDON', 'PBDIES', 'LJDIES', 'ROMDIES')
-    has_escort_fail = any(k in all_strs_upper for k in escort_keywords)
-    is_unmapped_convoy = (base_name not in KNOWN_ALLIES) and has_escort_fail
+    # Auto-extract companion/partner AllyStaticIndices from ADD_PED_FOR_DIALOGUE pattern:
+    # PUSH_U16 <svar> ; GET_STATIC_P ; REF_GET ; PUSH_STR '<PARTNER_VOICE>'
+    allies = list(KNOWN_ALLIES.get(base_name, []))
+    if not allies:
+        for j in range(3, len(insns)):
+            if insns[j][1] == 'PUSH_STR' and insns[j - 1][1] == 'REF_GET' and insns[j - 2][1] == 'GET_STATIC_P':
+                s_val = insns[j][2].strip("'\"").upper()
+                if s_val in PARTNER_VOICES:
+                    try:
+                        a_idx = int(insns[j - 3][2])
+                        if 400 <= a_idx < static_cnt and a_idx != stage_var and a_idx not in allies:
+                            allies.append(a_idx)
+                    except ValueError:
+                        pass
+        if len(allies) > 4:
+            allies = allies[:4]
+
+    init_done_stage = 1
+    if base_name == 'finale1a':
+        # Stage 1 spawns Phil Bell (static[2719]); wait until Stage 3 (~4s) so Phil Bell exists before jumping!
+        init_done_stage = 3
+        milestones = [4, 5, 6, 7]
 
     return {
         'name': base_name,
-        'enabled': not is_unmapped_convoy,
+        'enabled': base_name not in FORCE_DISABLE_MISSIONS,
         'stage_var': stage_var,
+        'init_done_stage': init_done_stage,
         'total_stages': cnt,
         'max_stage': max_st + 2,
         'final_stage': max_st,
         'safe_count': len(safe_stages),
         'milestones': milestones,
-        'allies': KNOWN_ALLIES.get(base_name, []),
+        'allies': allies,
         'preload_models': preload_models,
     }
 
@@ -324,7 +351,7 @@ def main():
         lines.append(f"[Mission.{r['name']}]")
         lines.append(f"Enabled = {1 if r['enabled'] else 0}")
         lines.append(f"StageStaticIdx = {r['stage_var']}")
-        lines.append('InitDoneStage = 1')
+        lines.append(f"InitDoneStage = {r['init_done_stage']}")
         lines.append(f"MaxStageValue = {r['max_stage']}")
         lines.append(f"FinalStage = {r['final_stage']}")
         lines.append(f"CheckpointStages = {ms_str}")
