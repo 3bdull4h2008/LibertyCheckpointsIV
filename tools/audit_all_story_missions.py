@@ -21,7 +21,7 @@ OUT_INI = r'C:\Users\abdullah\.gemini\antigravity\scratch\LibertyCheckpointsIV\c
 STORY_PREFIXES = (
     'roman', 'vlad', 'jacob', 'faustin', 'brucie', 'manny', 'elizabeta',
     'playboy', 'dwayne', 'packie', 'ray', 'francis', 'derrick', 'gerry',
-    'bernie', 'bell', 'jimmy', 'gambetti', 'ulp', 'finale', 'dimitri'
+    'bernie', 'bell', 'jimmy', 'gambetti', 'cia', 'ulp', 'finale', 'dimitri'
 )
 EXCLUDE_EXACT = {
     'roman1',     # Intro drive (no combat / no phone retry)
@@ -201,8 +201,22 @@ def audit_sco(base_name, raw, key):
     if len(preload_models) > 24:
         preload_models = preload_models[:24]
 
+    # Rule 7: Escort / Convoy / Chase / VIP-Abandonment safety filter!
+    # Missions that spawn multiple mission vehicles & check VIP/convoy proximity without mapped AllyStaticIndices
+    # (like Entourage / gambetti1) will instant-fail if Niko warps alone without the convoy/VIP.
+    # Auto-disable stage jumping for those unmapped convoy/escort missions (they still get safe Loadout/Cash/Audio restore!).
+    create_car_cnt = sum(1 for _, m, arg in insns if m == 'CALL_NATIVE' and '0x2F1D6843' in arg)
+    is_char_dead_cnt = sum(1 for _, m, arg in insns if m == 'CALL_NATIVE' and '0x6A6B4F18' in arg)
+    all_strs_upper = ' '.join(arg.upper() for _, m, arg in insns if m == 'PUSH_STR')
+    escort_keywords = ('LEFTVIP', 'CFAIL', 'LEFT_BEHIND', 'ABANDON', 'CONVOY', 'LOST_TARGET', 'GOT_AWAY', 'ESCAPED')
+    has_escort_fail = any(k in all_strs_upper for k in escort_keywords)
+    is_unmapped_convoy = (base_name not in KNOWN_ALLIES) and (
+        has_escort_fail or (create_car_cnt >= 4 and is_char_dead_cnt >= 15)
+    )
+
     return {
         'name': base_name,
+        'enabled': not is_unmapped_convoy,
         'stage_var': stage_var,
         'total_stages': cnt,
         'max_stage': max_st + 2,
@@ -301,7 +315,7 @@ def main():
     for r in results:
         ms_str = ', '.join(str(x) for x in r['milestones'])
         lines.append(f"[Mission.{r['name']}]")
-        lines.append('Enabled = 1')
+        lines.append(f"Enabled = {1 if r['enabled'] else 0}")
         lines.append(f"StageStaticIdx = {r['stage_var']}")
         lines.append('InitDoneStage = 1')
         lines.append(f"MaxStageValue = {r['max_stage']}")

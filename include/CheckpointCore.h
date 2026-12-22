@@ -498,6 +498,7 @@ namespace lcp
             std::memset(lastWeaponsBeforeFail_, 0, sizeof(lastWeaponsBeforeFail_));
             failedAtMs_ = 0;
             retryStartedAtMs_ = 0;
+            lastStageJumpAtMs_ = -1000000;
             sawPhoneAfterFail_ = false;
             wasWastedDuringMission_ = false;
             highestStageSeen_ = -1;
@@ -539,11 +540,18 @@ namespace lcp
             {
                 if (state_ == EngineState::MissionActive || state_ == EngineState::PendingStageJump)
                 {
-                    // Always preserve checkpoint/mission state for Phone Retry:
-                    // - If player actually PASSED, this mission won't restart via Phone Retry anyway.
-                    // - If player FAILED for ANY reason (Niko died, ally died, car exploded, even before Checkpoint #1
-                    //   or during PendingStageJump!), Phone Retry will restore checkpoint or loadout + music cleanly!
-                    if (state_ == EngineState::PendingStageJump && failedCp_.VerifyIntegrity())
+                    // INSTANT-FAIL CIRCUIT BREAKER:
+                    // If the mission failed within 6 seconds of executing a Stage Jump, that stage has an
+                    // unmapped entity/escort dependency (e.g. "left VIP behind" / "lost convoy").
+                    // Auto-clear the stage checkpoint so the next Phone Retry cleanly restarts from Stage 0
+                    // (with loadout/cash/weapons still restored) instead of looping instant-fails!
+                    bool instantFailAfterJump = (lastStageJumpAtMs_ > 0 && (obs.nowMs - lastStageJumpAtMs_) < 6000);
+                    if (instantFailAfterJump)
+                    {
+                        failedCp_ = StageCheckpointSnapshot{};
+                        lastStageJumpAtMs_ = -1000000;
+                    }
+                    else if (state_ == EngineState::PendingStageJump && failedCp_.VerifyIntegrity())
                     {
                         // Keep existing failedCp_ intact!
                     }
@@ -726,6 +734,7 @@ namespace lcp
                     // Keep the checkpoint active so dying again in the same stage can retry the same stage!
                     activeCp_ = failedCp_;
                     highestStageSeen_ = failedCp_.checkpointStage;
+                    lastStageJumpAtMs_ = obs.nowMs;
                     failedCp_ = StageCheckpointSnapshot{};
                     failedMissionName_.clear();
                     state_ = EngineState::MissionActive;
@@ -814,6 +823,7 @@ namespace lcp
         WeaponSlotData lastWeaponsBeforeFail_[8] = {};
         int64_t failedAtMs_ = 0;
         int64_t retryStartedAtMs_ = 0;
+        int64_t lastStageJumpAtMs_ = -1000000;
         bool sawPhoneAfterFail_ = false;
         bool wasWastedDuringMission_ = false;
         int32_t highestStageSeen_ = -1;

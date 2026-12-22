@@ -55,6 +55,7 @@ namespace
     constexpr uint32_t kNative_DO_SCREEN_FADE_IN            = 0x04D72200u;
     constexpr uint32_t kNative_IS_SCREEN_FADED_OUT          = 0x59EE3A11u;
     constexpr uint32_t kNative_CLEAR_HELP                   = 0x07244253u;
+    constexpr uint32_t kNative_CLEAR_PRINTS                 = 0x216CB1C5u;
     constexpr uint32_t kNative_GET_CHAR_DRAWABLE_VARIATION  = 0x1A1A6D83u;
     constexpr uint32_t kNative_GET_CHAR_TEXTURE_VARIATION   = 0x3A7B78C5u;
     constexpr uint32_t kNative_SET_CHAR_COMPONENT_VARIATION = 0x71A52973u;
@@ -142,9 +143,14 @@ namespace
     SetHelpMessageFn g_fnSetHelpMessage = nullptr;
     int64_t g_helpClearAtMs = 0; // Auto-clear top-left help box after 3.5s!
     bool g_retryFadeHeld = false;
-    int64_t g_delayedFadeInAtMs = 0; // Hold black 450ms after warp so physics settles -> ZERO mid-air pop!
+    int64_t g_delayedFadeInAtMs = 0; // Hold black 650ms after warp so physics settles -> ZERO mid-air pop!
     int g_delayedFadeInDurMs = 1500;
     bool g_delayedFadeInShowHelp = true;
+    int32_t* g_pMusicVolPref = nullptr;
+    int32_t* g_pSfxVolPref = nullptr;
+    bool g_retryAudioMuted = false;
+    int32_t g_savedRetryMusicVol = -1;
+    int32_t g_savedRetrySfxVol = -1;
 
     // Saved Ped clothing/props (Ski Mask, Cash Duffel Bag, Mission Outfits) for Niko + up to 4 allies!
     struct PedOutfitSnapshot
@@ -349,7 +355,7 @@ namespace
         static const uint32_t kWanted[] = {
             kNative_GET_PLAYER_ID, kNative_GET_PLAYER_CHAR, kNative_SET_CHAR_COORDINATES,
             kNative_REQUEST_COLLISION_AT_POSN, kNative_LOAD_SCENE, kNative_DO_SCREEN_FADE_OUT,
-            kNative_DO_SCREEN_FADE_IN, kNative_IS_SCREEN_FADED_OUT, kNative_CLEAR_HELP,
+            kNative_DO_SCREEN_FADE_IN, kNative_IS_SCREEN_FADED_OUT, kNative_CLEAR_HELP, kNative_CLEAR_PRINTS,
             kNative_GET_CHAR_DRAWABLE_VARIATION, kNative_GET_CHAR_TEXTURE_VARIATION, kNative_SET_CHAR_COMPONENT_VARIATION,
             kNative_DOES_CHAR_EXIST, kNative_IS_CHAR_DEAD, kNative_DELETE_CHAR,
             kNative_STORE_SCORE, kNative_ADD_SCORE,
@@ -443,6 +449,10 @@ namespace
         if (!SafeRead(g_pThreadsCount, count) || count == 0 || count > 512) return 0;
 
         auto* arr = reinterpret_cast<const uintptr_t*>(elementsPtr);
+        uintptr_t fallbackMissionPtr = 0;
+        uint32_t fallbackTid = 0;
+        std::string fallbackName;
+
         for (uint16_t i = 0; i < count; ++i)
         {
             uintptr_t pThread = 0;
@@ -457,14 +467,35 @@ namespace
             if (len == 0) continue;
 
             std::string loName = lcp::ToLower(lcp::Trim(std::string(nameBuf, len)));
-            SafeRead(reinterpret_cast<const uint8_t*>(pThread + kOffMissionScript), isMission);
-            // STRICT GUARD: Only real active story missions have m_bMissionScript (+0x9C) == 1!
-            // Prevents background/ambient scripts (like jacob3p, roman8p) from ever hijacking mission tracking!
-            if (isMission == 0) continue;
 
-            outThreadId = tid;
-            outName = loName;
-            return pThread;
+            // Pass 1 (Guaranteed match): Any running thread whose name is in our audited story missions INI!
+            // (GTA IV 1.2.0.59 does NOT consistently set +0x9C == 1 on all story mission threads, e.g. finale1b.)
+            bool isMapped = false;
+            {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                isMapped = (g_engine.FindMissionConfig(loName) != nullptr);
+            }
+            if (isMapped)
+            {
+                outThreadId = tid;
+                outName = loName;
+                return pThread;
+            }
+
+            // Pass 2 (Fallback for unmapped story missions): Only trust m_bMissionScript flag if non-zero
+            SafeRead(reinterpret_cast<const uint8_t*>(pThread + kOffMissionScript), isMission);
+            if (isMission != 0 && fallbackMissionPtr == 0)
+            {
+                fallbackMissionPtr = pThread;
+                fallbackTid = tid;
+                fallbackName = loName;
+            }
+        }
+        if (fallbackMissionPtr != 0)
+        {
+            outThreadId = fallbackTid;
+            outName = fallbackName;
+            return fallbackMissionPtr;
         }
         return 0;
     }
@@ -510,14 +541,49 @@ namespace
         }
     }
 
+    void SetRetryAudioMuted(bool mute)
+    {
+        if (!g_pMusicVolPref || !g_pSfxVolPref) return;
+        if (mute)
+        {
+            if (!g_retryAudioMuted)
+            {
+                int32_t mv = -1, sv = -1;
+                if (SafeRead(g_pMusicVolPref, mv) && mv >= 0 && mv <= 10 &&
+                    SafeRead(g_pSfxVolPref, sv) && sv >= 0 && sv <= 10)
+                {
+                    g_savedRetryMusicVol = mv;
+                    g_savedRetrySfxVol = sv;
+                    SafeWrite(g_pMusicVolPref, static_cast<int32_t>(0));
+                    SafeWrite(g_pSfxVolPref, static_cast<int32_t>(0));
+                    g_retryAudioMuted = true;
+                }
+            }
+            else
+            {
+                SafeWrite(g_pMusicVolPref, static_cast<int32_t>(0));
+                SafeWrite(g_pSfxVolPref, static_cast<int32_t>(0));
+            }
+        }
+        else if (g_retryAudioMuted)
+        {
+            if (g_savedRetryMusicVol >= 0 && g_savedRetryMusicVol <= 10)
+                SafeWrite(g_pMusicVolPref, g_savedRetryMusicVol);
+            if (g_savedRetrySfxVol >= 0 && g_savedRetrySfxVol <= 10)
+                SafeWrite(g_pSfxVolPref, g_savedRetrySfxVol);
+            g_retryAudioMuted = false;
+            g_savedRetryMusicVol = -1;
+            g_savedRetrySfxVol = -1;
+        }
+    }
+
     void KeepScreenBlackIfVisible()
     {
-        uint32_t fadedOut = 0;
-        if (!InvokeNativeRaw(kNative_IS_SCREEN_FADED_OUT, nullptr, 0, &fadedOut) || fadedOut == 0)
-        {
-            uint32_t fade0 = 0;
-            InvokeNativeRaw(kNative_DO_SCREEN_FADE_OUT, &fade0, 1);
-        }
+        // Unconditionally force 0ms fade-out + silence Stage 0 game audio so neither a single frame
+        // nor any Stage 0 street/dialogue audio can leak before the checkpoint fade-in!
+        uint32_t fade0 = 0;
+        InvokeNativeRaw(kNative_DO_SCREEN_FADE_OUT, &fade0, 1);
+        SetRetryAudioMuted(true);
     }
 
     void CapturePlayerWeapons(uint32_t playerPedHandle, lcp::WeaponSlotData outSlots[8])
@@ -804,8 +870,11 @@ namespace
         // 6. Keep screen black for 450ms so physics settles Niko/allies on the ground (ZERO mid-air pop!),
         //    then smoothly fade in over FadeInDurationMs (default 1500ms)!
         KeepScreenBlackIfVisible();
+        // Wipe any Stage 0 opening objective subtitle before fading in at the checkpoint
+        InvokeNativeRaw(kNative_CLEAR_PRINTS, nullptr, 0);
+
         g_retryFadeHeld = true;
-        g_delayedFadeInAtMs = nowMs + 450;
+        g_delayedFadeInAtMs = nowMs + 650;
         g_delayedFadeInDurMs = std::max(fadeInMs, 800);
         g_delayedFadeInShowHelp = showHelp;
 
@@ -873,6 +942,7 @@ namespace
                     }
                     g_delayedWantedLevel = 0;
                 }
+                SetRetryAudioMuted(false);
                 uint32_t fadeIn = static_cast<uint32_t>(g_delayedFadeInDurMs);
                 InvokeNativeRaw(kNative_DO_SCREEN_FADE_IN, &fadeIn, 1);
                 g_delayedFadeInAtMs = 0;
@@ -885,8 +955,22 @@ namespace
                 KeepScreenBlackIfVisible();
             }
         }
+        else if (g_retryAudioMuted)
+        {
+            // Safety fallback: never leave game audio muted once fade/jump is no longer active
+            SetRetryAudioMuted(false);
+        }
 
-        if (nowMs - g_lastTickMs < 20) return; // ~50Hz max tick rate
+        // Bypass the 20ms throttle whenever a Phone Retry or Stage Jump is pending so Stage 0 NEVER renders a single frame!
+        lcp::EngineState preState = lcp::EngineState::Idle;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            preState = g_engine.GetState();
+        }
+        bool urgentRetry = (preState == lcp::EngineState::FailedPendingPhoneRetry ||
+                            preState == lcp::EngineState::PendingStageJump ||
+                            g_pendingJump.active || g_retryFadeHeld);
+        if (!urgentRetry && (nowMs - g_lastTickMs < 20)) return; // ~50Hz normal tick rate
         g_lastTickMs = nowMs;
 
         // Auto-clear top-left help notification cleanly after 3.5 seconds!
@@ -1134,6 +1218,7 @@ namespace
         }
         else if (act.type != lcp::ActionType::ExecuteStageJump && g_retryFadeHeld && g_delayedFadeInAtMs == 0)
         {
+            SetRetryAudioMuted(false);
             uint32_t fadeIn = static_cast<uint32_t>(fadeInMs);
             InvokeNativeRaw(kNative_DO_SCREEN_FADE_IN, &fadeIn, 1);
             g_retryFadeHeld = false;
@@ -1398,6 +1483,14 @@ namespace
             if (!g_pPhoneDisplay)
                 if (auto* p = FindPattern("C6 05 ? ? ? ? ? C6 05 ? ? ? ? ? C7 05 ? ? ? ? ? ? ? ? 8B 01"))
                     g_pPhoneDisplay = *reinterpret_cast<bool**>(p + 2);
+            if (!g_pMusicVolPref)
+            {
+                if (auto* p = FindPattern("66 0F 6E 05 ? ? ? ? 83 3D ? ? ? ? 01"))
+                {
+                    g_pMusicVolPref = *reinterpret_cast<int32_t**>(p + 4);
+                    g_pSfxVolPref = g_pMusicVolPref + 1;
+                }
+            }
             if (!g_pPlayerInFocus || !g_ppPlayers)
             {
                 if (auto* p = FindPattern("8B 44 24 04 85 C0 75 18 A1"))
@@ -1452,6 +1545,7 @@ namespace
                 " menu=" + (g_pMenuActive ? "OK" : "MISS") +
                 " load=" + (g_pLoadscreenShown ? "OK" : "MISS") +
                 " phone=" + (g_pPhoneDisplay ? "OK" : "MISS") +
+                " vol=" + ((g_pMusicVolPref && g_pSfxVolPref) ? "OK" : "MISS") +
                 " players=" + (g_ppPlayers ? "OK" : "MISS") +
                 " threads=" + ((g_ppThreadsElements && g_pThreadsCount) ? "OK" : "MISS") +
                 " curThr=" + (g_ppCurrentThread ? "OK" : "MISS") +
@@ -1500,7 +1594,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         g_startTime = std::chrono::steady_clock::now();
 
         g_cpAudio.Init();
-        LogLine("=== LibertyCheckpointsIV v3.9.3 loaded (Strict m_bMissionScript Guard + Full True Rollback) ===");
+        LogLine("=== LibertyCheckpointsIV v4.1 loaded (Instant-Fail Circuit Breaker + Escort/Convoy Filter + Full Rollback) ===");
         LoadConfigFromDisk();
 
         g_running.store(true);
@@ -1509,6 +1603,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
     else if (ul_reason_for_call == DLL_PROCESS_DETACH)
     {
         g_running.store(false);
+        SetRetryAudioMuted(false);
         // Restore original vtable entry cleanly
         if (g_hookInstalled.load() && g_pGtaThreadVtableRunSlot && g_origGtaThreadRun)
         {
@@ -1525,7 +1620,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         else if (g_initThread.joinable())
             g_initThread.detach();
         g_cpAudio.Shutdown();
-        LogLine("=== LibertyCheckpointsIV v3.9.3 unloaded ===");
+        LogLine("=== LibertyCheckpointsIV v4.1 unloaded ===");
     }
     return TRUE;
 }

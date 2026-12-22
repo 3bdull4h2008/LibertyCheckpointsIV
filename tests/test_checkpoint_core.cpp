@@ -316,6 +316,32 @@ void TestFailureInFinalStageStillRetriesFinalStage()
     ++g_passed;
 }
 
+void TestInstantFailCircuitBreakerClearsBrokenStageJump()
+{
+    StageCheckpointEngine eng(MakePackie3Config());
+    CHECK(eng.Tick(MakeObs(1000, "packie3", 10, 7)).type == ActionType::StageCheckpointReached, "Stage 7 armed");
+
+    // First failure
+    GameObservation ended{};
+    ended.nowMs = 5000; ended.gameValid = true; ended.missionActive = false;
+    eng.Tick(ended);
+
+    // First retry -> executes stage jump at t=9000
+    eng.Tick(MakeObs(8000, "packie3", 11, 0));
+    auto jump1 = eng.Tick(MakeObs(9000, "packie3", 11, 1));
+    CHECK(jump1.type == ActionType::ExecuteStageJump, "First retry executes stage jump");
+
+    // Mission INSTANT-FAILS 1.5 seconds later (t=10500 < 6000ms threshold!)
+    ended.nowMs = 10500;
+    eng.Tick(ended);
+
+    // Next retry MUST NOT loop into ExecuteStageJump — falls back cleanly to RestoreLoadoutOnly (Stage 0)!
+    auto retry2 = eng.Tick(MakeObs(13000, "packie3", 12, 0));
+    CHECK(retry2.type == ActionType::RestoreLoadoutOnly, "Circuit breaker cleared broken stage jump -> clean Stage 0 retry!");
+    CHECK(eng.Tick(MakeObs(14000, "packie3", 12, 1)).type == ActionType::None, "No infinite fail loop!");
+    ++g_passed;
+}
+
 int main()
 {
     TestBadIniInputAndSanitization();
@@ -329,7 +355,8 @@ int main()
     TestRealIniFileParsesCleanlyWithZeroWarnings();
     TestRefillHealthAndArmorIniOptionsAndFullStateRestore();
     TestFailureInFinalStageStillRetriesFinalStage();
+    TestInstantFailCircuitBreakerClearsBrokenStageJump();
 
-    std::cout << "LibertyCheckpointsIV v4.0 Unit Tests: " << g_passed << " passed, " << g_failed << " failed.\n";
+    std::cout << "LibertyCheckpointsIV v4.1 Unit Tests: " << g_passed << " passed, " << g_failed << " failed.\n";
     return (g_failed == 0) ? 0 : 1;
 }
