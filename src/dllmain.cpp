@@ -139,6 +139,7 @@ namespace
     uintptr_t* g_ppThreadsElements = nullptr;
     uint16_t* g_pThreadsCount = nullptr;
     uintptr_t* g_ppCurrentThread = nullptr; // scrThread::sm_CurrentThread (0x01BB54DC)
+    uintptr_t* g_ppScriptGlobals = nullptr; // scrProgram::sm_Globals (0x018B9B3C)
 
     uint32_t g_offPlayerPed   = 0x598;
     uint32_t g_offPlayerState = 0x4E8; // 3=Wasted, 4=Busted
@@ -618,6 +619,17 @@ namespace
         {
             uint32_t ctrlArgs[2] = { pid, 1u };
             InvokeNativeRaw(kNative_SET_PLAYER_CONTROL, ctrlArgs, 2);
+        }
+        // Clear GTA IV cellphone3Dstructure.hideCellphone (global[116]) & disableCellphone (global[117])
+        // so jumping out of a Stage 0/1 intro cutscene NEVER leaves Niko's phone locked!
+        if (g_ppScriptGlobals)
+        {
+            uintptr_t pGlobals = 0;
+            if (SafeRead(g_ppScriptGlobals, pGlobals) && pGlobals >= 0x10000)
+            {
+                SafeWrite(reinterpret_cast<uint32_t*>(pGlobals + 116 * 4), 0u);
+                SafeWrite(reinterpret_cast<uint32_t*>(pGlobals + 117 * 4), 0u);
+            }
         }
     }
 
@@ -1685,6 +1697,11 @@ namespace
             {
                 if (auto* p = FindPattern("56 8B F1 39 35 ? ? ? ? 75 10 C7 46 6C"))
                     g_ppCurrentThread = *reinterpret_cast<uintptr_t**>(p + 5);
+            }
+            if (!g_ppScriptGlobals)
+            {
+                if (auto* p = FindPattern("A1 ? ? ? ? 89 44 24 4C A1 ? ? ? ? 89 44 24 44 8B 47 58"))
+                    g_ppScriptGlobals = *reinterpret_cast<uintptr_t**>(p + 1);
             }
             if (!g_pHudHelpBox || !g_fnSetHelpMessage)
             {
