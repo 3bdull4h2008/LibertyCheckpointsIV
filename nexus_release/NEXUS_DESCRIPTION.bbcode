@@ -1,15 +1,20 @@
-[size=5][b]LibertyCheckpointsIV v3.5 — Authentic Mid-Mission Stage Checkpoints for GTA IV[/b][/size]
+[size=5][b]LibertyCheckpointsIV v4.1 — Authentic Mid-Mission Stage Checkpoints for GTA IV[/b][/size]
 
 Tired of dying near the end of [i]Three Leaf Clover[/i], [i]The Snow Storm[/i], or [i]Out of Commission[/i] and having to drive across Liberty City all over again?
 
 [b]LibertyCheckpointsIV[/b] brings true GTA V-style [b]Mid-Mission Stage Checkpoints[/b] to [b]GTA IV: The Complete Edition (1.2.0.59)[/b] while preserving [b]100% of GTA IV's original identity[/b] — no GTA V fail screens, no intrusive menus, and zero edits to original game archives.
 
+[size=4][b]Active Development & Companion Mods[/b][/size]
+This mod is part of a 3-mod GTA IV immersion suite ([b]LibertyCheckpointsIV[/b], [b]CutsceneScoreIV[/b], and [b]LibertyLiveAudio[/b]). All three mods work 100% standalone or automatically sync together when installed side-by-side, and [b]all three are actively receiving ongoing fixes, edge-case hardening, and mission-by-mission improvements[/b].
+If you encounter any mission-specific quirk, please report the mission name along with your [code]plugins/LibertyCheckpointsIV.log[/code] in the Bugs/Posts tab so it can be patched!
+
 [size=4][b]Key Features[/b][/size]
 [list]
 [*][b]Native Phone Retry Integration:[/b] When you fail a mission, GTA IV's normal Wasted/Mission Failed and Phone Retry SMS play as usual. Tap [b]Yes[/b] on Niko's phone to jump straight back to your last checkpoint stage!
-[*][b]91 Audited Story Missions:[/b] Covers the full GTA IV campaign using static bytecode dependency analysis (Def-Use + interior teardown filtering) so only safe milestone stages are saved.
+[*][b]Statically Audited Story Missions + Escort/Convoy Safety:[/b] Audited across the GTA IV campaign using 7 formal bytecode rules (Def-Use, interior teardown filtering, and automatic convoy/VIP escort protection so convoy missions like [i]Entourage[/i] safely fall back to loadout/cash/weapon restore without breaking mission vehicles or VIPs).
+[*][b]6-Second Instant-Fail Circuit Breaker:[/b] If a stage jump ever triggers an unexpected fail within 6 seconds, the checkpoint automatically clears so your next retry cleanly starts from Stage 0 — no infinite "Try Again" loops.
 [*][b]Automatic Model Preloading:[/b] Preloads required vehicles and NPCs from skipped stages before resuming to prevent engine crashes.
-[*][b]Full State Restore:[/b] Saves and restores all 8 weapon slots & exact ammo, vehicle, time of day, wanted level, mission allies (e.g., Packie & Derrick), and health/armor.
+[*][b]True Rollback State Restore:[/b] Rolls back exact weapons & ammo (all 8 slots + equipped weapon), bidirectional cash (refunds hospital fees), outfits/masks/duffel bags, vehicle model + all 4 paint colors + ally passenger seating, ally alive/dead status (dead allies stay dead!), ally mission health/armor, peak wanted level, time of day, and weather.
 [*][b]INI Health & Armor Refill Options:[/b] Toggle [code]RefillHealthOnRetry = 1[/code] or [code]RefillArmorOnRetry = 1[/code] in [code]LibertyCheckpointsIV.ini[/code] to respawn with full health/armor on retry.
 [*][b]Authentic Top-Left HUD Notifications:[/b] Displays [i]"Checkpoint reached."[/i] and [i]"Checkpoint restored."[/i] using GTA IV's native top-left help box and notification sound (auto-clears after 3.5 seconds).
 [*][b]Full FusionFix & Audio Mod Compatibility:[/b] Works seamlessly alongside [b]FusionFix[/b], [b]DXVK[/b], [b]CutsceneScoreIV[/b], and [b]LibertyLiveAudio[/b].

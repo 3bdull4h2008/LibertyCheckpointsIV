@@ -1,6 +1,8 @@
-# LibertyCheckpointsIV (v3.5)
+# LibertyCheckpointsIV (v4.1)
 
 **True GTA V-style Mid-Mission Stage Checkpoints for Grand Theft Auto IV: The Complete Edition (1.2.0.59)** — engineered to preserve 100% of GTA IV's authentic identity.
+
+> **Active Development Note:** This mod is part of a 3-mod GTA IV immersion suite (**LibertyCheckpointsIV**, **CutsceneScoreIV**, and **LibertyLiveAudio**). All three work 100% standalone or automatically sync together, and **all three are actively receiving ongoing fixes, edge-case hardening, and mission-by-mission refinements**. See [RULES.md](RULES.md) for our permanent engineering standards.
 
 ## Features
 - **100% Authentic GTA IV Identity:** No GTA V fail screen or intrusive menus. Integrates directly with **Niko's native Phone Retry SMS** — tap **Yes** on the phone after failing a mission to resume directly from your last checkpoint stage!
