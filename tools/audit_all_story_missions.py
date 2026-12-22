@@ -240,8 +240,6 @@ def audit_sco(base_name, raw, key):
 
     init_done_stage = 1
     if base_name == 'finale1a':
-        # Stage 1 spawns Phil Bell (static[2719]); wait until Stage 3 (~4s) so Phil Bell exists before jumping!
-        init_done_stage = 3
         milestones = [4, 5, 6, 7]
 
     return {
@@ -327,7 +325,7 @@ def main():
         'SubtleAudioCue = 0',
         '',
         'PhoneRetryWindowMs = 180000',
-        'StageJumpWaitTimeoutMs = 15000',
+        'StageJumpWaitTimeoutMs = 45000',
         'FadeInDurationMs = 600',
         'RestoredMinHealth = 180.0',
         '',
