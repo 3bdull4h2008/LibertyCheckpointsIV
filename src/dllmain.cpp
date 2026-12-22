@@ -1195,7 +1195,25 @@ namespace
                     break;
                 }
             }
-            if (allLoaded || (nowMs - g_pendingJump.startedAtMs > 1500))
+            // Also wait until any alive mission allies (e.g. Phil Bell, Packie, Derrick, Jacob) finish spawning
+            // so Retry #2+ with cached models never races ally spawn by a few milliseconds!
+            bool alliesReady = true;
+            if (g_savedAllyStateCaptured && g_pendingJump.pMissionStack >= 0x10000)
+            {
+                for (size_t i = 0; i < g_pendingJump.action.allyStaticIndices.size() && i < 4; ++i)
+                {
+                    if (!g_savedAllyAlive[i]) continue;
+                    uint32_t allyH = 0, ex = 0;
+                    if (!SafeRead(reinterpret_cast<const uint32_t*>(g_pendingJump.pMissionStack + g_pendingJump.action.allyStaticIndices[i] * 4), allyH) ||
+                        allyH == 0 ||
+                        !InvokeNativeRaw(kNative_DOES_CHAR_EXIST, &allyH, 1, &ex) || ex == 0)
+                    {
+                        alliesReady = false;
+                        break;
+                    }
+                }
+            }
+            if ((allLoaded && alliesReady) || (nowMs - g_pendingJump.startedAtMs > 2500))
             {
                 uintptr_t pPedNow = GetPlayerPedPtr();
                 ExecuteFinalStageJump(g_pendingJump.action, g_pendingJump.pMissionStack, pPedNow, nowMs, fadeInMs, showHelp, subtleAudio, logEvents);
