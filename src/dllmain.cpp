@@ -177,6 +177,10 @@ namespace
     uintptr_t g_pendingCarMissionStack = 0;
     std::vector<int> g_pendingCarAllies;
 
+    int64_t g_preRetryBlackLatchUntilMs = 0;
+    bool g_sawPhoneDuringRetryWait = false;
+    int64_t g_retryWaitEnteredAtMs = 0;
+
     // Non-blocking staged jump: preload all required mission models BEFORE writing m_pStack[stageIdx]!
     struct PendingModelPreload
     {
@@ -579,10 +583,13 @@ namespace
 
     void KeepScreenBlackIfVisible()
     {
-        // Unconditionally force 0ms fade-out + silence Stage 0 game audio so neither a single frame
-        // nor any Stage 0 street/dialogue audio can leak before the checkpoint fade-in!
-        uint32_t fade0 = 0;
-        InvokeNativeRaw(kNative_DO_SCREEN_FADE_OUT, &fade0, 1);
+        // Only trigger 0ms fade-out when screen is NOT already faded out (never reset fade timer to transparent!)
+        uint32_t fadedOut = 0;
+        if (!InvokeNativeRaw(kNative_IS_SCREEN_FADED_OUT, nullptr, 0, &fadedOut) || fadedOut == 0)
+        {
+            uint32_t fade0 = 0;
+            InvokeNativeRaw(kNative_DO_SCREEN_FADE_OUT, &fade0, 1);
+        }
         SetRetryAudioMuted(true);
     }
 
@@ -1210,13 +1217,63 @@ namespace
             stAfter = g_engine.GetState();
         }
 
+        // Seamless pre-retry black latch: the instant GTA IV fades black after accepting Phone Retry SMS,
+        // hold black across the mission-start warp so Niko NEVER appears standing at Stage 0 before jumping!
+        if (stAfter == lcp::EngineState::FailedPendingPhoneRetry)
+        {
+            if (g_retryWaitEnteredAtMs == 0)
+                g_retryWaitEnteredAtMs = nowMs;
+            if (obs.phoneOpen)
+                g_sawPhoneDuringRetryWait = true;
+
+            if (g_sawPhoneDuringRetryWait && !obs.forceFullRestartHeld && (nowMs - g_retryWaitEnteredAtMs > 2500))
+            {
+                if (g_preRetryBlackLatchUntilMs == 0)
+                {
+                    uint32_t fadedOut = 0;
+                    if (InvokeNativeRaw(kNative_IS_SCREEN_FADED_OUT, nullptr, 0, &fadedOut) && fadedOut != 0)
+                    {
+                        g_preRetryBlackLatchUntilMs = nowMs + 6000; // 6s max safety timeout
+                        g_retryFadeHeld = true;
+                        SetRetryAudioMuted(true);
+                    }
+                }
+                else if (nowMs < g_preRetryBlackLatchUntilMs)
+                {
+                    KeepScreenBlackIfVisible();
+                    g_retryFadeHeld = true;
+                }
+                else
+                {
+                    // Safety timeout: player probably didn't accept retry (e.g. went to sleep/taxi)
+                    g_preRetryBlackLatchUntilMs = 0;
+                    g_sawPhoneDuringRetryWait = false;
+                    if (g_retryFadeHeld && g_delayedFadeInAtMs == 0)
+                    {
+                        SetRetryAudioMuted(false);
+                        uint32_t fadeIn = static_cast<uint32_t>(fadeInMs);
+                        InvokeNativeRaw(kNative_DO_SCREEN_FADE_IN, &fadeIn, 1);
+                        g_retryFadeHeld = false;
+                    }
+                }
+            }
+        }
+        else
+        {
+            g_retryWaitEnteredAtMs = 0;
+            g_sawPhoneDuringRetryWait = false;
+            g_preRetryBlackLatchUntilMs = 0;
+        }
+
         // Keep screen smoothly black while Stage 0 spawns allies during Phone Retry!
         if (stAfter == lcp::EngineState::PendingStageJump)
         {
             KeepScreenBlackIfVisible();
             g_retryFadeHeld = true;
         }
-        else if (act.type != lcp::ActionType::ExecuteStageJump && g_retryFadeHeld && g_delayedFadeInAtMs == 0)
+        else if (stAfter != lcp::EngineState::FailedPendingPhoneRetry &&
+                 act.type != lcp::ActionType::ExecuteStageJump &&
+                 g_retryFadeHeld && g_delayedFadeInAtMs == 0)
         {
             SetRetryAudioMuted(false);
             uint32_t fadeIn = static_cast<uint32_t>(fadeInMs);
