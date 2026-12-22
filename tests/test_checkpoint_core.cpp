@@ -256,7 +256,7 @@ void TestRealIniFileParsesCleanlyWithZeroWarnings()
     CHECK(c.missions.count("jacob3p") == 0, "Ambient script jacob3p excluded from INI");
     CHECK(c.missions.count("michelle1") == 0, "Date script michelle1 excluded from INI");
     CHECK(c.missions["bernie1"].stageStaticIdx == 98, "bernie1 dominant-span static[98] template verified");
-    CHECK(c.missions["finale1a"].enabled && c.missions["finale1a"].stageStaticIdx == 2713, "finale1a outer-span static[2713] verified (not inner 3314)");
+    CHECK(!c.missions["finale1a"].enabled && c.missions["finale1a"].stageStaticIdx == 2713, "finale1a outer-span static[2713] verified and safely protected (unmapped Phil Bell partner)");
     CHECK(c.missions["finale2"].enabled && c.missions["finale2"].stageStaticIdx == 2976, "finale2 enabled and static[2976] verified");
     CHECK(!c.missions["gambetti1"].enabled, "gambetti1 VIP convoy safely disabled for stage-jump");
     CHECK(c.missions["packie3"].stageStaticIdx == 740, "packie3 static[740] verified");

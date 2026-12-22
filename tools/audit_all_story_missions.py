@@ -217,7 +217,7 @@ def audit_sco(base_name, raw, key):
     # (like Entourage / gambetti1 or Tunnel of Death / derrick3). Regular combat/finale missions that
     # spawn enemy cars or have a chase target stay enabled (protected at runtime by the 6s circuit breaker).
     all_strs_upper = ' '.join(arg.upper() for _, m, arg in insns if m == 'PUSH_STR')
-    escort_keywords = ('LEFTVIP', 'LEFT_BEHIND', 'CONVOY', 'ABANDON')
+    escort_keywords = ('LEFTVIP', 'LEFT_BEHIND', 'CONVOY', 'ABANDON', 'PBDIES', 'LJDIES', 'ROMDIES')
     has_escort_fail = any(k in all_strs_upper for k in escort_keywords)
     is_unmapped_convoy = (base_name not in KNOWN_ALLIES) and has_escort_fail
 
