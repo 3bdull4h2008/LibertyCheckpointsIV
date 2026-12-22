@@ -757,12 +757,16 @@ namespace lcp
             if (obs.currentStage > highestStageSeen_)
                 highestStageSeen_ = obs.currentStage;
 
-            // Find the highest configured milestone stage <= obs.currentStage
+            // Match ONLY an EXACT configured milestone stage that the player actually entered!
+            // Never save an unvisited skipped branch (e.g. finale1a going 1 -> 3 must NOT save stage 2).
             int reachedMilestone = 0;
             for (int ms : mc->checkpointStages)
             {
-                if (obs.currentStage >= ms)
+                if (obs.currentStage == ms)
+                {
                     reachedMilestone = ms;
+                    break;
+                }
             }
 
             // Commit ONLY when we advance to a NEW, HIGHER real milestone stage (and player is alive & not in cutscene)

@@ -109,6 +109,7 @@ void TestOnlySavesAtRealMilestonesNotTimed()
     // Staying in Stage 3 or Stage 4 -> does NOT re-save!
     CHECK(eng.Tick(MakeObs(90000, "packie3", 10, 3)).type == ActionType::None, "No duplicate save in Stage 3");
     CHECK(eng.Tick(MakeObs(110000, "packie3", 10, 4)).type == ActionType::None, "Stage 4 is not a new milestone");
+    CHECK(eng.Tick(MakeObs(120000, "packie3", 10, 7)).type == ActionType::None, "Skipping stage 6 straight to 7 does NOT save unvisited stage 6");
 
     // Stage 6 (Exiting Bank / NOOSE Ambush) -> advances checkpoint to Stage 6!
     auto a6 = eng.Tick(MakeObs(130000, "packie3", 10, 6, 22.0f, -60.0f, 14.5f));
@@ -339,7 +340,7 @@ void TestFailureInFinalStageStillRetriesFinalStage()
 void TestInstantFailCircuitBreakerClearsBrokenStageJump()
 {
     StageCheckpointEngine eng(MakePackie3Config());
-    CHECK(eng.Tick(MakeObs(1000, "packie3", 10, 7)).type == ActionType::StageCheckpointReached, "Stage 7 armed");
+    CHECK(eng.Tick(MakeObs(1000, "packie3", 10, 6)).type == ActionType::StageCheckpointReached, "Stage 6 armed");
 
     // First failure
     GameObservation ended{};
