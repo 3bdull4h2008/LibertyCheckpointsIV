@@ -105,6 +105,9 @@ namespace
     constexpr uint32_t kNative_GET_INTERIOR_AT_COORDS       = 0x29216610u;
     constexpr uint32_t kNative_ACTIVATE_INTERIOR            = 0x66DD4F67u;
     constexpr uint32_t kNative_LOAD_SCENE_FOR_ROOM_BY_KEY   = 0x6E904C1Au;
+    constexpr uint32_t kNative_FREEZE_CHAR_POSITION         = 0x20266A86u;
+    constexpr uint32_t kNative_SET_CHAR_VISIBLE             = 0x04CF0105u;
+    constexpr uint32_t kNative_GET_GROUND_Z_FOR_3D_COORD    = 0x6D902EE3u;
 
     // Verified GtaThread offsets (from GtaThread::Reset 0xb82830 & scrThread::Run 0x86d122)
     constexpr uint32_t kOffThreadId      = 0x04;
@@ -196,6 +199,8 @@ namespace
 
     int64_t g_preRetryBlackLatchUntilMs = 0;
     bool g_sawPhoneDuringRetryWait = false;
+    bool g_prevPhoneOpenInRetryWait = false;
+    int64_t g_phoneClosedAtMs = 0;
     int64_t g_retryWaitEnteredAtMs = 0;
 
     // Non-blocking staged jump: preload all required mission models BEFORE writing m_pStack[stageIdx]!
@@ -396,7 +401,8 @@ namespace
             kNative_DISPLAY_HUD, kNative_DISPLAY_RADAR, kNative_SET_WIDESCREEN_BORDERS,
             kNative_GET_CHAR_COORDINATES,
             kNative_GET_KEY_FOR_CHAR_IN_ROOM, kNative_SET_ROOM_FOR_CHAR_BY_KEY,
-            kNative_GET_INTERIOR_AT_COORDS, kNative_ACTIVATE_INTERIOR, kNative_LOAD_SCENE_FOR_ROOM_BY_KEY
+            kNative_GET_INTERIOR_AT_COORDS, kNative_ACTIVATE_INTERIOR, kNative_LOAD_SCENE_FOR_ROOM_BY_KEY,
+            kNative_FREEZE_CHAR_POSITION, kNative_SET_CHAR_VISIBLE, kNative_GET_GROUND_Z_FOR_3D_COORD
         };
 
         auto isWanted = [](uint32_t h) {
@@ -619,6 +625,15 @@ namespace
         {
             uint32_t ctrlArgs[2] = { pid, 1u };
             InvokeNativeRaw(kNative_SET_PLAYER_CONTROL, ctrlArgs, 2);
+            uint32_t pPedH = 0;
+            uint32_t gpc[2] = { pid, reinterpret_cast<uint32_t>(&pPedH) };
+            if (InvokeNativeRaw(kNative_GET_PLAYER_CHAR, gpc, 2) && pPedH != 0)
+            {
+                uint32_t unfreezeArgs[2] = { pPedH, 0u };
+                uint32_t visArgs[2] = { pPedH, 1u };
+                InvokeNativeRaw(kNative_FREEZE_CHAR_POSITION, unfreezeArgs, 2);
+                InvokeNativeRaw(kNative_SET_CHAR_VISIBLE, visArgs, 2);
+            }
         }
         // Clear GTA IV cellphone3Dstructure.hideCellphone (global[116]) & disableCellphone (global[117])
         // so jumping out of a Stage 0/1 intro cutscene NEVER leaves Niko's phone locked!
@@ -635,12 +650,12 @@ namespace
 
     void KeepScreenBlackIfVisible()
     {
-        // Only trigger 0ms fade-out when screen is NOT already faded out (never reset fade timer to transparent!)
+        // GTA IV ignores DO_SCREEN_FADE_OUT(0)! Use 1ms (instant black) ONLY when not already faded out.
         uint32_t fadedOut = 0;
         if (!InvokeNativeRaw(kNative_IS_SCREEN_FADED_OUT, nullptr, 0, &fadedOut) || fadedOut == 0)
         {
-            uint32_t fade0 = 0;
-            InvokeNativeRaw(kNative_DO_SCREEN_FADE_OUT, &fade0, 1);
+            uint32_t fade1 = 1;
+            InvokeNativeRaw(kNative_DO_SCREEN_FADE_OUT, &fade1, 1);
         }
         SetRetryAudioMuted(true);
     }
@@ -802,8 +817,31 @@ namespace
             }
 
             InvokeNativeRaw(kNative_CLEAR_CHAR_TASKS_IMMEDIATELY, &playerPedHandle, 1);
-            uint32_t tpArgs[4] = { playerPedHandle, FloatBits(act.targetX), FloatBits(act.targetY), FloatBits(act.targetZ) };
+            float spawnZ = act.targetZ;
+            // Ground-snap outdoors so mid-jump/ragdoll/ledge checkpoints always spawn safely on solid ground!
+            if (g_savedPlayerRoomKey == 0)
+            {
+                float gz = 0.0f;
+                uint32_t gzRet = 0;
+                uint32_t gzArgs[4] = {
+                    FloatBits(act.targetX), FloatBits(act.targetY), FloatBits(act.targetZ + 1.5f),
+                    reinterpret_cast<uint32_t>(&gz)
+                };
+                if (InvokeNativeRaw(kNative_GET_GROUND_Z_FOR_3D_COORD, gzArgs, 4, &gzRet) &&
+                    gzRet != 0 && std::isfinite(gz) &&
+                    gz >= (act.targetZ - 4.0f) && gz <= (act.targetZ + 1.5f))
+                {
+                    spawnZ = gz + 0.15f;
+                }
+            }
+            uint32_t tpArgs[4] = { playerPedHandle, FloatBits(act.targetX), FloatBits(act.targetY), FloatBits(spawnZ) };
             InvokeNativeRaw(kNative_SET_CHAR_COORDINATES, tpArgs, 4);
+            {
+                uint32_t unfreezeArgs[2] = { playerPedHandle, 0u };
+                uint32_t visArgs[2] = { playerPedHandle, 1u };
+                InvokeNativeRaw(kNative_FREEZE_CHAR_POSITION, unfreezeArgs, 2);
+                InvokeNativeRaw(kNative_SET_CHAR_VISIBLE, visArgs, 2);
+            }
             if (g_savedPlayerRoomKey != 0)
             {
                 uint32_t srArgs[2] = { playerPedHandle, g_savedPlayerRoomKey };
@@ -934,6 +972,12 @@ namespace
                         FloatBits(az)
                     };
                     InvokeNativeRaw(kNative_SET_CHAR_COORDINATES, atpArgs, 4);
+                    {
+                        uint32_t aUnf[2] = { allyHandle, 0u };
+                        uint32_t aVis[2] = { allyHandle, 1u };
+                        InvokeNativeRaw(kNative_FREEZE_CHAR_POSITION, aUnf, 2);
+                        InvokeNativeRaw(kNative_SET_CHAR_VISIBLE, aVis, 2);
+                    }
                     if (i < 4 && g_savedAllyRoomKey[i] != 0)
                     {
                         uint32_t asrArgs[2] = { allyHandle, g_savedAllyRoomKey[i] };
@@ -963,6 +1007,10 @@ namespace
         bool stageWritten = SafeWrite(
             reinterpret_cast<int32_t*>(pMissionStack + act.stageStaticIdx * 4),
             act.targetStage);
+        // For Rockstar's static[98] template (bell7, bernie1, bernie2, francis6, jacob1),
+        // static[99] is mission_substage — reset it to 0 so the target stage initializes cleanly!
+        if (stageWritten && act.stageStaticIdx == 98)
+            SafeWrite(reinterpret_cast<int32_t*>(pMissionStack + 99 * 4), 0);
 
         // 6. Keep screen black for 450ms so physics settles Niko/allies on the ground (ZERO mid-air pop!),
         //    then smoothly fade in over FadeInDurationMs (default 1500ms)!
@@ -1316,13 +1364,18 @@ namespace
                 g_retryWaitEnteredAtMs = nowMs;
             if (obs.phoneOpen)
                 g_sawPhoneDuringRetryWait = true;
+            if (g_prevPhoneOpenInRetryWait && !obs.phoneOpen)
+                g_phoneClosedAtMs = nowMs;
+            g_prevPhoneOpenInRetryWait = obs.phoneOpen;
 
+            bool withinPhoneCloseWindow = (g_phoneClosedAtMs > 0 && (nowMs - g_phoneClosedAtMs) <= 2500);
             if (g_sawPhoneDuringRetryWait && !obs.forceFullRestartHeld && (nowMs - g_retryWaitEnteredAtMs > 2500))
             {
                 if (g_preRetryBlackLatchUntilMs == 0)
                 {
                     uint32_t fadedOut = 0;
-                    if (InvokeNativeRaw(kNative_IS_SCREEN_FADED_OUT, nullptr, 0, &fadedOut) && fadedOut != 0)
+                    if ((obs.phoneOpen || withinPhoneCloseWindow) &&
+                        InvokeNativeRaw(kNative_IS_SCREEN_FADED_OUT, nullptr, 0, &fadedOut) && fadedOut != 0)
                     {
                         g_preRetryBlackLatchUntilMs = nowMs + 6000; // 6s max safety timeout
                         g_retryFadeHeld = true;
@@ -1336,9 +1389,10 @@ namespace
                 }
                 else
                 {
-                    // Safety timeout: player probably didn't accept retry (e.g. went to sleep/taxi)
+                    // Safety timeout: player probably didn't accept retry
                     g_preRetryBlackLatchUntilMs = 0;
                     g_sawPhoneDuringRetryWait = false;
+                    g_phoneClosedAtMs = 0;
                     if (g_retryFadeHeld && g_delayedFadeInAtMs == 0)
                     {
                         SetRetryAudioMuted(false);
@@ -1353,6 +1407,8 @@ namespace
         {
             g_retryWaitEnteredAtMs = 0;
             g_sawPhoneDuringRetryWait = false;
+            g_prevPhoneOpenInRetryWait = false;
+            g_phoneClosedAtMs = 0;
             g_preRetryBlackLatchUntilMs = 0;
         }
 
@@ -1731,7 +1787,7 @@ namespace
                 " curThr=" + (g_ppCurrentThread ? "OK" : "MISS") +
                 " vtable=" + (gtaThreadVtable ? "OK" : "MISS") +
                 " helpBox=" + ((g_pHudHelpBox && g_fnSetHelpMessage) ? "OK" : "MISS") +
-                " natives=" + std::to_string(g_natives.size()) + "/46");
+                " natives=" + std::to_string(g_natives.size()) + "/61");
 
         if (!gtaThreadVtable || !g_ppThreadsElements || !g_pThreadsCount || g_natives.size() < 8)
         {
