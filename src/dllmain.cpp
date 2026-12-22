@@ -93,6 +93,12 @@ namespace
     constexpr uint32_t kNative_CREATE_CAR                   = 0x2F1D6843u;
     constexpr uint32_t kNative_SET_CAR_HEADING              = 0x75E40528u;
     constexpr uint32_t kNative_WARP_CHAR_INTO_CAR           = 0x73D3504Au;
+    constexpr uint32_t kNative_SET_PLAYER_CONTROL           = 0x1A6203EAu;
+    constexpr uint32_t kNative_ACTIVATE_SCRIPTED_CAMS       = 0x3EBE11B9u;
+    constexpr uint32_t kNative_DESTROY_ALL_CAMS             = 0x614A3353u;
+    constexpr uint32_t kNative_DISPLAY_HUD                  = 0x52632919u;
+    constexpr uint32_t kNative_DISPLAY_RADAR                = 0x17920FA7u;
+    constexpr uint32_t kNative_SET_WIDESCREEN_BORDERS       = 0x06C71148u;
 
     // Verified GtaThread offsets (from GtaThread::Reset 0xb82830 & scrThread::Run 0x86d122)
     constexpr uint32_t kOffThreadId      = 0x04;
@@ -374,7 +380,9 @@ namespace
             kNative_IS_CHAR_IN_ANY_CAR, kNative_STORE_CAR_CHAR_IS_IN_NO_SAVE,
             kNative_GET_CAR_MODEL, kNative_GET_CAR_COLOURS, kNative_CHANGE_CAR_COLOUR,
             kNative_GET_EXTRA_CAR_COLOURS, kNative_SET_EXTRA_CAR_COLOURS, kNative_REQUEST_MODEL, kNative_HAS_MODEL_LOADED,
-            kNative_CREATE_CAR, kNative_SET_CAR_HEADING, kNative_WARP_CHAR_INTO_CAR
+            kNative_CREATE_CAR, kNative_SET_CAR_HEADING, kNative_WARP_CHAR_INTO_CAR,
+            kNative_SET_PLAYER_CONTROL, kNative_ACTIVATE_SCRIPTED_CAMS, kNative_DESTROY_ALL_CAMS,
+            kNative_DISPLAY_HUD, kNative_DISPLAY_RADAR, kNative_SET_WIDESCREEN_BORDERS
         };
 
         auto isWanted = [](uint32_t h) {
@@ -578,6 +586,25 @@ namespace
             g_retryAudioMuted = false;
             g_savedRetryMusicVol = -1;
             g_savedRetrySfxVol = -1;
+        }
+    }
+
+    void RestoreGameplayCameraAndControls()
+    {
+        // Clear any leftover Stage 0/1 scripted camera, widescreen bars, hidden HUD/radar, or locked player control!
+        uint32_t zero2[2] = { 0u, 0u };
+        uint32_t zero1 = 0u;
+        uint32_t one1 = 1u;
+        InvokeNativeRaw(kNative_ACTIVATE_SCRIPTED_CAMS, zero2, 2);
+        InvokeNativeRaw(kNative_DESTROY_ALL_CAMS, nullptr, 0);
+        InvokeNativeRaw(kNative_SET_WIDESCREEN_BORDERS, &zero1, 1);
+        InvokeNativeRaw(kNative_DISPLAY_HUD, &one1, 1);
+        InvokeNativeRaw(kNative_DISPLAY_RADAR, &one1, 1);
+        uint32_t pid = 0;
+        if (InvokeNativeRaw(kNative_GET_PLAYER_ID, nullptr, 0, &pid))
+        {
+            uint32_t ctrlArgs[2] = { pid, 1u };
+            InvokeNativeRaw(kNative_SET_PLAYER_CONTROL, ctrlArgs, 2);
         }
     }
 
@@ -950,6 +977,7 @@ namespace
                     g_delayedWantedLevel = 0;
                 }
                 SetRetryAudioMuted(false);
+                RestoreGameplayCameraAndControls();
                 uint32_t fadeIn = static_cast<uint32_t>(g_delayedFadeInDurMs);
                 InvokeNativeRaw(kNative_DO_SCREEN_FADE_IN, &fadeIn, 1);
                 g_delayedFadeInAtMs = 0;
