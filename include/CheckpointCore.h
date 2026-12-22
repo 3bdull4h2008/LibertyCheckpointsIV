@@ -163,7 +163,8 @@ namespace lcp
         bool subtleAudioCue = false;          // Extra Windows beep (keep 0; top-left box already plays GTA IV's native sound)
 
         int phoneRetryWindowMs = 600000;      // 10 minutes after failure to accept Phone Retry SMS
-        int stageJumpWaitTimeoutMs = 15000;   // Max time to wait for Stage 0 init on retry before cancelling safely
+        int stageJumpWaitTimeoutMs = 45000;   // Max time to wait for Stage 0 init on retry before cancelling safely
+        int minMissionTimeBeforeSaveMs = 15000; // Ignore post-intro setup stages within first 15s of mission start!
         int fadeInDurationMs = 600;           // GTA IV native screen fade-in after stage jump
         float restoredMinHealth = 180.0f;     // Minimum health granted on stage checkpoint retry (100=dead, 200=full)
 
@@ -179,6 +180,7 @@ namespace lcp
     {
         c.phoneRetryWindowMs = std::clamp(c.phoneRetryWindowMs, 15000, 1800000);
         c.stageJumpWaitTimeoutMs = std::clamp(c.stageJumpWaitTimeoutMs, 3000, 45000);
+        c.minMissionTimeBeforeSaveMs = std::clamp(c.minMissionTimeBeforeSaveMs, 0, 120000);
         c.fadeInDurationMs = std::clamp(c.fadeInDurationMs, 0, 3000);
         c.restoredMinHealth = std::clamp(c.restoredMinHealth, 125.0f, 200.0f);
 
@@ -286,6 +288,7 @@ namespace lcp
                 else if (key == "subtleaudiocue") c.subtleAudioCue = ParseBool(val, c.subtleAudioCue);
                 else if (key == "phoneretrywindowms" && TryParseInt(val, iv)) c.phoneRetryWindowMs = iv;
                 else if (key == "stagejumpwaittimeoutms" && TryParseInt(val, iv)) c.stageJumpWaitTimeoutMs = iv;
+                else if (key == "minmissiontimebeforesavems" && TryParseInt(val, iv)) c.minMissionTimeBeforeSaveMs = iv;
                 else if (key == "fadeindurationms" && TryParseInt(val, iv)) c.fadeInDurationMs = iv;
                 else if (key == "restoredminhealth" && TryParseFloat(val, fv)) c.restoredMinHealth = fv;
                 else if (key == "clearcheckpointkey" && TryParseInt(val, iv)) c.clearCheckpointKey = iv;
@@ -609,6 +612,7 @@ namespace lcp
 
                 activeMissionName_ = mName;
                 activeThreadId_ = obs.missionThreadId;
+                missionStartedAtMs_ = obs.nowMs;
                 activeCp_ = StageCheckpointSnapshot{};
                 wasWastedDuringMission_ = false;
                 highestStageSeen_ = -1;
@@ -769,9 +773,10 @@ namespace lcp
                 }
             }
 
-            // Commit ONLY when we advance to a NEW, HIGHER real milestone stage (and player is alive & not in cutscene)
+            // Commit ONLY when we advance to a NEW, HIGHER real milestone stage (and not within first MinMissionTimeBeforeSaveMs!)
             if (reachedMilestone > 0 &&
                 reachedMilestone > clearedUpToStage_ &&
+                (obs.nowMs - missionStartedAtMs_) >= cfg_.minMissionTimeBeforeSaveMs &&
                 (!activeCp_.valid || reachedMilestone > activeCp_.checkpointStage) &&
                 !obs.inCutscene &&
                 std::isfinite(obs.x) && std::isfinite(obs.y) && std::isfinite(obs.z) &&
@@ -833,6 +838,7 @@ namespace lcp
         int64_t failedAtMs_ = 0;
         int64_t retryStartedAtMs_ = 0;
         int64_t lastStageJumpAtMs_ = -1000000;
+        int64_t missionStartedAtMs_ = 0;
         bool sawPhoneAfterFail_ = false;
         bool wasWastedDuringMission_ = false;
         int32_t highestStageSeen_ = -1;

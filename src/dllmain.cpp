@@ -108,6 +108,7 @@ namespace
     constexpr uint32_t kNative_FREEZE_CHAR_POSITION         = 0x20266A86u;
     constexpr uint32_t kNative_SET_CHAR_VISIBLE             = 0x04CF0105u;
     constexpr uint32_t kNative_GET_GROUND_Z_FOR_3D_COORD    = 0x6D902EE3u;
+    constexpr uint32_t kNative_CLEAR_TIMECYCLE_MODIFIER     = 0x60FB61A7u;
 
     // Verified GtaThread offsets (from GtaThread::Reset 0xb82830 & scrThread::Run 0x86d122)
     constexpr uint32_t kOffThreadId      = 0x04;
@@ -402,7 +403,8 @@ namespace
             kNative_GET_CHAR_COORDINATES,
             kNative_GET_KEY_FOR_CHAR_IN_ROOM, kNative_SET_ROOM_FOR_CHAR_BY_KEY,
             kNative_GET_INTERIOR_AT_COORDS, kNative_ACTIVATE_INTERIOR, kNative_LOAD_SCENE_FOR_ROOM_BY_KEY,
-            kNative_FREEZE_CHAR_POSITION, kNative_SET_CHAR_VISIBLE, kNative_GET_GROUND_Z_FOR_3D_COORD
+            kNative_FREEZE_CHAR_POSITION, kNative_SET_CHAR_VISIBLE, kNative_GET_GROUND_Z_FOR_3D_COORD,
+            kNative_CLEAR_TIMECYCLE_MODIFIER
         };
 
         auto isWanted = [](uint32_t h) {
@@ -609,14 +611,42 @@ namespace
         }
     }
 
+    void ResetSavedRuntimeSnapshots()
+    {
+        g_savedPlayerOutfit = PedOutfitSnapshot{};
+        g_savedPlayerRoomKey = 0;
+        g_savedAllyStateCaptured = false;
+        for (int k = 0; k < 4; ++k)
+        {
+            g_savedAllyOutfits[k] = PedOutfitSnapshot{};
+            g_savedAllyAlive[k] = false;
+            g_savedAllyHealth[k] = 0;
+            g_savedAllyArmor[k] = 0;
+            g_savedAllyHasPos[k] = false;
+            g_savedAllyX[k] = g_savedAllyY[k] = g_savedAllyZ[k] = 0.0f;
+            g_savedAllyRoomKey[k] = 0;
+        }
+        g_stagePeakWantedLevel = 0;
+        g_delayedWantedLevel = 0;
+        g_hasSavedCash = false;
+        g_savedCash = 0;
+        g_savedEquippedWeapon = 0;
+        g_hasSavedCarColors = false;
+        g_hasSavedWeather = false;
+        g_pendingCar.active = false;
+        g_pendingJump.active = false;
+        g_savedAudioCueSection.clear();
+    }
+
     void RestoreGameplayCameraAndControls()
     {
-        // Clear any leftover Stage 0/1 scripted camera, widescreen bars, hidden HUD/radar, or locked player control!
+        // Clear any leftover Stage 0/1 scripted camera, cutscene DOF/timecycle, widescreen bars, hidden HUD/radar, or locked controls!
         uint32_t zero2[2] = { 0u, 0u };
         uint32_t zero1 = 0u;
         uint32_t one1 = 1u;
         InvokeNativeRaw(kNative_ACTIVATE_SCRIPTED_CAMS, zero2, 2);
         InvokeNativeRaw(kNative_DESTROY_ALL_CAMS, nullptr, 0);
+        InvokeNativeRaw(kNative_CLEAR_TIMECYCLE_MODIFIER, nullptr, 0);
         InvokeNativeRaw(kNative_SET_WIDESCREEN_BORDERS, &zero1, 1);
         InvokeNativeRaw(kNative_DISPLAY_HUD, &one1, 1);
         InvokeNativeRaw(kNative_DISPLAY_RADAR, &one1, 1);
@@ -1161,6 +1191,7 @@ namespace
                 g_prevClearDown = down;
                 if (clearPressed)
                 {
+                    ResetSavedRuntimeSnapshots();
                     if (showHelp)
                         ShowTopLeftHelpMessage(L"Checkpoint cleared. Next retry will restart the mission.", nowMs, true);
                     if (logEvents)
@@ -1805,7 +1836,7 @@ namespace
                 " curThr=" + (g_ppCurrentThread ? "OK" : "MISS") +
                 " vtable=" + (gtaThreadVtable ? "OK" : "MISS") +
                 " helpBox=" + ((g_pHudHelpBox && g_fnSetHelpMessage) ? "OK" : "MISS") +
-                " natives=" + std::to_string(g_natives.size()) + "/61");
+                " natives=" + std::to_string(g_natives.size()) + "/62");
 
         if (!gtaThreadVtable || !g_ppThreadsElements || !g_pThreadsCount || g_natives.size() < 8)
         {

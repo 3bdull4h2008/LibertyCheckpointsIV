@@ -31,6 +31,7 @@ static Config MakePackie3Config()
     m.finalStage = 17;
     m.checkpointStages = { 3, 6, 11, 13, 17 };
     m.allyStaticIndices = { 1530, 1531 };
+    c.minMissionTimeBeforeSaveMs = 0; // Individual tests control timestamps explicitly
     c.missions["packie3"] = m;
     SanitizeConfig(c);
     return c;
@@ -115,6 +116,16 @@ void TestOnlySavesAtRealMilestonesNotTimed()
     auto a6 = eng.Tick(MakeObs(130000, "packie3", 10, 6, 22.0f, -60.0f, 14.5f));
     CHECK(a6.type == ActionType::StageCheckpointReached, "Advances checkpoint to Stage 6");
     CHECK(a6.targetStage == 6, "Saved stage is 6");
+
+    // Verify MinMissionTimeBeforeSaveMs = 15000 rejects early post-intro setup saves (e.g. +7s parking lot)
+    {
+        Config cfg15 = MakePackie3Config();
+        cfg15.minMissionTimeBeforeSaveMs = 15000;
+        StageCheckpointEngine e15(cfg15);
+        CHECK(e15.Tick(MakeObs(1000, "packie3", 20, 0)).type == ActionType::None, "Mission starts at t=1s");
+        CHECK(e15.Tick(MakeObs(8000, "packie3", 20, 3)).type == ActionType::None, "Stage 3 at +7s rejected by 15s guard");
+        CHECK(e15.Tick(MakeObs(20000, "packie3", 20, 3)).type == ActionType::StageCheckpointReached, "Stage 3 at +19s accepted after 15s guard");
+    }
     ++g_passed;
 }
 
