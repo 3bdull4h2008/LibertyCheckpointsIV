@@ -99,6 +99,7 @@ namespace
     constexpr uint32_t kNative_DISPLAY_HUD                  = 0x52632919u;
     constexpr uint32_t kNative_DISPLAY_RADAR                = 0x17920FA7u;
     constexpr uint32_t kNative_SET_WIDESCREEN_BORDERS       = 0x06C71148u;
+    constexpr uint32_t kNative_GET_CHAR_COORDINATES         = 0x2B5C06E6u;
 
     // Verified GtaThread offsets (from GtaThread::Reset 0xb82830 & scrThread::Run 0x86d122)
     constexpr uint32_t kOffThreadId      = 0x04;
@@ -171,6 +172,8 @@ namespace
     bool g_savedAllyAlive[4] = { true, true, true, true };
     uint32_t g_savedAllyHealth[4] = { 0, 0, 0, 0 };
     uint32_t g_savedAllyArmor[4] = { 0, 0, 0, 0 };
+    bool g_savedAllyHasPos[4] = { false, false, false, false };
+    float g_savedAllyX[4] = {}, g_savedAllyY[4] = {}, g_savedAllyZ[4] = {};
     int32_t g_stagePeakWantedLevel = 0; // Tracks highest wanted level reached in current checkpoint stage!
     int32_t g_delayedWantedLevel = 0;   // Re-applied after 450ms settle so Stage 0 never wipes stars!
     bool g_hasSavedCash = false;
@@ -382,7 +385,8 @@ namespace
             kNative_GET_EXTRA_CAR_COLOURS, kNative_SET_EXTRA_CAR_COLOURS, kNative_REQUEST_MODEL, kNative_HAS_MODEL_LOADED,
             kNative_CREATE_CAR, kNative_SET_CAR_HEADING, kNative_WARP_CHAR_INTO_CAR,
             kNative_SET_PLAYER_CONTROL, kNative_ACTIVATE_SCRIPTED_CAMS, kNative_DESTROY_ALL_CAMS,
-            kNative_DISPLAY_HUD, kNative_DISPLAY_RADAR, kNative_SET_WIDESCREEN_BORDERS
+            kNative_DISPLAY_HUD, kNative_DISPLAY_RADAR, kNative_SET_WIDESCREEN_BORDERS,
+            kNative_GET_CHAR_COORDINATES
         };
 
         auto isWanted = [](uint32_t h) {
@@ -868,12 +872,23 @@ namespace
                     }
                     float offsetX = (i % 2 == 0) ? 1.5f : -1.5f;
                     float offsetY = (i < 2) ? 1.5f : -1.5f;
+                    float ax = act.targetX + offsetX;
+                    float ay = act.targetY + offsetY;
+                    float az = act.targetZ;
+                    if (i < 4 && g_savedAllyHasPos[i])
+                    {
+                        ax = g_savedAllyX[i];
+                        ay = g_savedAllyY[i];
+                        az = g_savedAllyZ[i];
+                        uint32_t acolArgs[3] = { FloatBits(ax), FloatBits(ay), FloatBits(az) };
+                        InvokeNativeRaw(kNative_REQUEST_COLLISION_AT_POSN, acolArgs, 3);
+                    }
                     InvokeNativeRaw(kNative_CLEAR_CHAR_TASKS_IMMEDIATELY, &allyHandle, 1);
                     uint32_t atpArgs[4] = {
                         allyHandle,
-                        FloatBits(act.targetX + offsetX),
-                        FloatBits(act.targetY + offsetY),
-                        FloatBits(act.targetZ)
+                        FloatBits(ax),
+                        FloatBits(ay),
+                        FloatBits(az)
                     };
                     InvokeNativeRaw(kNative_SET_CHAR_COORDINATES, atpArgs, 4);
                     if (i < 4)
@@ -1408,6 +1423,8 @@ namespace
                 g_savedAllyAlive[k] = false;
                 g_savedAllyHealth[k] = 0;
                 g_savedAllyArmor[k] = 0;
+                g_savedAllyHasPos[k] = false;
+                g_savedAllyX[k] = g_savedAllyY[k] = g_savedAllyZ[k] = 0.0f;
             }
             g_savedAllyStateCaptured = false;
             if (pMissionStack >= 0x10000)
@@ -1440,6 +1457,22 @@ namespace
                                     g_savedAllyHealth[i] = aHp;
                                 if (InvokeNativeRaw(kNative_GET_CHAR_ARMOUR, gaArgs, 2))
                                     g_savedAllyArmor[i] = aArm;
+                                float ax = 0.0f, ay = 0.0f, az = 0.0f;
+                                uint32_t gcArgs[4] = {
+                                    allyH,
+                                    reinterpret_cast<uint32_t>(&ax),
+                                    reinterpret_cast<uint32_t>(&ay),
+                                    reinterpret_cast<uint32_t>(&az)
+                                };
+                                if (InvokeNativeRaw(kNative_GET_CHAR_COORDINATES, gcArgs, 4) &&
+                                    std::isfinite(ax) && std::isfinite(ay) && std::isfinite(az) &&
+                                    az > -25.0f && az < 550.0f)
+                                {
+                                    g_savedAllyHasPos[i] = true;
+                                    g_savedAllyX[i] = ax;
+                                    g_savedAllyY[i] = ay;
+                                    g_savedAllyZ[i] = az + 0.15f;
+                                }
                             }
                         }
                     }
