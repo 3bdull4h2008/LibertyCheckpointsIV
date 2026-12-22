@@ -118,14 +118,17 @@ def audit_sco(base_name, raw, key):
         return None
 
     insns = disasm_range(code)
-    # Find largest static-driven SWITCH that is a REAL progressing mission_stage variable:
+    # Find top-level static-driven SWITCH that is a REAL progressing mission_stage variable:
     # Rule A: staticIdx >= 400 (excludes shared Rockstar header variables like static[98]!)
-    # Rule B: REF_SET write count >= cnt - 2 (proves the variable actually advances through mission stages!)
+    # Rule B: REF_SET write count >= max(3, cnt - 2) (proves the variable actually advances through mission stages!)
+    # Rule C (Span Rule): Pick the switch with the LARGEST bytecode span (max_tgt - min_tgt),
+    #   NOT raw case count — prevents inner dialogue/enemy sub-switches (e.g. finale1a static[3314])
+    #   from overriding the true outer mission_stage switch (finale1a static[2713]).
     candidates = []
     for idx, (a, m, arg) in enumerate(insns):
         if m == 'SWITCH' and idx >= 3 and insns[idx - 1][1] == 'REF_GET' and insns[idx - 2][1] == 'GET_STATIC_P':
             cnt = code[a + 1]
-            if cnt >= 5:
+            if cnt >= 4:
                 try:
                     svar = int(insns[idx - 3][2])
                 except ValueError:
@@ -136,13 +139,16 @@ def audit_sco(base_name, raw, key):
                     1 for j in range(2, len(insns))
                     if insns[j][1] == 'REF_SET' and insns[j - 1][1] == 'GET_STATIC_P' and insns[j - 2][2] == str(svar)
                 )
-                if wcnt >= max(4, cnt - 2):
-                    candidates.append((cnt, a, svar))
+                if wcnt >= max(3, cnt - 2):
+                    pc_t = a + 2
+                    tgts = [struct.unpack_from('<iI', code, pc_t + k * 8)[1] for k in range(cnt)]
+                    span = max(tgts) - min(tgts)
+                    candidates.append((span, cnt, a, svar))
     if not candidates:
         return None
 
     candidates.sort(reverse=True)
-    cnt, switch_addr, stage_var = candidates[0]
+    span, cnt, switch_addr, stage_var = candidates[0]
 
     pc = switch_addr + 2
     cases = []
@@ -201,18 +207,14 @@ def audit_sco(base_name, raw, key):
     if len(preload_models) > 24:
         preload_models = preload_models[:24]
 
-    # Rule 7: Escort / Convoy / Chase / VIP-Abandonment safety filter!
-    # Missions that spawn multiple mission vehicles & check VIP/convoy proximity without mapped AllyStaticIndices
-    # (like Entourage / gambetti1) will instant-fail if Niko warps alone without the convoy/VIP.
-    # Auto-disable stage jumping for those unmapped convoy/escort missions (they still get safe Loadout/Cash/Audio restore!).
-    create_car_cnt = sum(1 for _, m, arg in insns if m == 'CALL_NATIVE' and '0x2F1D6843' in arg)
-    is_char_dead_cnt = sum(1 for _, m, arg in insns if m == 'CALL_NATIVE' and '0x6A6B4F18' in arg)
+    # Rule 7: Precise Escort / Convoy / VIP-Abandonment safety filter!
+    # Auto-disable stage jumping ONLY for unmapped missions that explicitly fail on VIP/convoy abandonment
+    # (like Entourage / gambetti1 or Tunnel of Death / derrick3). Regular combat/finale missions that
+    # spawn enemy cars or have a chase target stay enabled (protected at runtime by the 6s circuit breaker).
     all_strs_upper = ' '.join(arg.upper() for _, m, arg in insns if m == 'PUSH_STR')
-    escort_keywords = ('LEFTVIP', 'CFAIL', 'LEFT_BEHIND', 'ABANDON', 'CONVOY', 'LOST_TARGET', 'GOT_AWAY', 'ESCAPED')
+    escort_keywords = ('LEFTVIP', 'LEFT_BEHIND', 'CONVOY', 'ABANDON')
     has_escort_fail = any(k in all_strs_upper for k in escort_keywords)
-    is_unmapped_convoy = (base_name not in KNOWN_ALLIES) and (
-        has_escort_fail or (create_car_cnt >= 4 and is_char_dead_cnt >= 15)
-    )
+    is_unmapped_convoy = (base_name not in KNOWN_ALLIES) and has_escort_fail
 
     return {
         'name': base_name,
