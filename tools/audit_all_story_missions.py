@@ -35,8 +35,7 @@ EXCLUDE_SUBSTRS = (
 )
 
 TEARDOWN_NATIVES = {
-    0x4C1E3A64, # CLEAR_AREA / MLO teardown
-    0x69CE154F, # CLEAR_AREA_OF_CHARS
+    0x69CE154F, # CLEAR_AREA_OF_CHARS (true MLO/ped teardown hazard, e.g. packie3 Stage 6)
 }
 
 KNOWN_ALLIES = {
