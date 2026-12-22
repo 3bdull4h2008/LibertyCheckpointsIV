@@ -502,10 +502,12 @@ namespace lcp
             sawPhoneAfterFail_ = false;
             wasWastedDuringMission_ = false;
             highestStageSeen_ = -1;
+            clearedUpToStage_ = 0;
         }
 
         void ClearSavedCheckpoints()
         {
+            clearedUpToStage_ = std::max(clearedUpToStage_, std::max(activeCp_.checkpointStage, highestStageSeen_));
             activeCp_ = StageCheckpointSnapshot{};
             failedCp_ = StageCheckpointSnapshot{};
             if (state_ == EngineState::FailedPendingPhoneRetry || state_ == EngineState::PendingStageJump)
@@ -573,6 +575,7 @@ namespace lcp
                     activeThreadId_ = 0;
                     wasWastedDuringMission_ = false;
                     highestStageSeen_ = -1;
+                    clearedUpToStage_ = 0;
                 }
                 else if (state_ == EngineState::FailedPendingPhoneRetry)
                 {
@@ -609,6 +612,7 @@ namespace lcp
                 activeCp_ = StageCheckpointSnapshot{};
                 wasWastedDuringMission_ = false;
                 highestStageSeen_ = -1;
+                clearedUpToStage_ = 0;
 
                 if (isPhoneRetry && mc != nullptr)
                 {
@@ -763,6 +767,7 @@ namespace lcp
 
             // Commit ONLY when we advance to a NEW, HIGHER real milestone stage (and player is alive & not in cutscene)
             if (reachedMilestone > 0 &&
+                reachedMilestone > clearedUpToStage_ &&
                 (!activeCp_.valid || reachedMilestone > activeCp_.checkpointStage) &&
                 !obs.inCutscene &&
                 std::isfinite(obs.x) && std::isfinite(obs.y) && std::isfinite(obs.z) &&
@@ -827,5 +832,6 @@ namespace lcp
         bool sawPhoneAfterFail_ = false;
         bool wasWastedDuringMission_ = false;
         int32_t highestStageSeen_ = -1;
+        int32_t clearedUpToStage_ = 0;
     };
 }

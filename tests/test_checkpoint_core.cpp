@@ -254,7 +254,10 @@ void TestRealIniFileParsesCleanlyWithZeroWarnings()
     CHECK(c.missions.size() >= 60, "All 60+ verified pure story missions loaded from INI");
     CHECK(c.missions.count("jacob3p") == 0, "Ambient script jacob3p excluded from INI");
     CHECK(c.missions.count("michelle1") == 0, "Date script michelle1 excluded from INI");
-    CHECK(c.missions.count("bernie1") == 0 || c.missions["bernie1"].stageStaticIdx >= 400, "No shared header static[98] false positives");
+    CHECK(c.missions["bernie1"].stageStaticIdx == 98, "bernie1 dominant-span static[98] template verified");
+    CHECK(c.missions["finale1a"].enabled && c.missions["finale1a"].stageStaticIdx == 2713, "finale1a outer-span static[2713] verified (not inner 3314)");
+    CHECK(c.missions["finale2"].enabled && c.missions["finale2"].stageStaticIdx == 2976, "finale2 enabled and static[2976] verified");
+    CHECK(!c.missions["gambetti1"].enabled, "gambetti1 VIP convoy safely disabled for stage-jump");
     CHECK(c.missions["packie3"].stageStaticIdx == 740, "packie3 static[740] verified");
     CHECK(c.missions["packie3"].allyStaticIndices.size() == 3, "packie3 allies (Packie, Derrick, Michael) verified");
     ++g_passed;
@@ -278,6 +281,23 @@ void TestRefillHealthAndArmorIniOptionsAndFullStateRestore()
     obs.vehicleModelHash = 0x1F52A43Fu;
     obs.weapons[3] = { 15u, 240u }; // M4 with 240 rounds
     CHECK(eng.Tick(obs).type == ActionType::StageCheckpointReached, "Checkpoint saved with full logical state");
+    // F7 clear must NOT immediately re-save the same stage on the next tick
+    {
+        auto clr = obs;
+        clr.nowMs = 1100;
+        clr.clearCheckpointPressed = true;
+        eng.Tick(clr);
+        auto nextObs = obs;
+        nextObs.nowMs = 1200;
+        CHECK(eng.Tick(nextObs).type == ActionType::None, "F7 clear suppresses immediate re-save of same stage");
+        // Re-advance to higher milestone (stage 11) saves normally
+        nextObs.nowMs = 1300;
+        nextObs.currentStage = 11;
+        CHECK(eng.Tick(nextObs).type == ActionType::StageCheckpointReached, "Higher milestone after F7 saves normally");
+    }
+    // Reset to stage 6 for the remaining retry test
+    eng = StageCheckpointEngine(cfg);
+    CHECK(eng.Tick(obs).type == ActionType::StageCheckpointReached, "Checkpoint re-saved for retry verification");
 
     GameObservation ended{};
     ended.nowMs = 5000; ended.gameValid = true; ended.missionActive = false;

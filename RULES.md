@@ -5,7 +5,8 @@ These 6 non-negotiable engineering rules were codified directly from real bugs d
 ---
 
 ## Rule 1 — Verify Everything in Binary & Bytecode (Zero Guessing)
-- Every `mission_stage` variable MUST be proven statically: `staticIdx >= 400` (outside shared Rockstar header statics like `static[98]`) AND `REF_SET write count >= switch_cases - 2`.
+- Every `mission_stage` variable MUST be proven statically using the **Bytecode Span Rule**: pick the `SWITCH` with the largest bytecode span (`max_tgt - min_tgt`) covering **`>= 20%`** of the script (prevents inner dialogue/enemy sub-switches from overriding the outer mission loop).
+- **Write Proof:** If the switch spans `>= 50%` of the script (e.g. Rockstar's `static[98]` template in `bell7`/`bernie1`/`bernie2`/`francis6`/`jacob1` where stage advances inside a single helper function), `REF_SET >= 1` is sufficient; otherwise require `staticIdx >= 400` and `REF_SET >= max(3, cases - 2)`.
 - Every game offset, vtable slot (e.g. `GtaThread::vfn[3] +0x0C`), and native hash MUST be verified directly against `GTAIV.exe 1.2.0.59`.
 
 ## Rule 2 — Always Bind `scrThread::sm_CurrentThread` Before Calling Natives
@@ -14,8 +15,8 @@ These 6 non-negotiable engineering rules were codified directly from real bugs d
 
 ## Rule 3 — Satisfy All Skipped-Stage Dependencies Before Jumping
 - **Models:** Automatically extract all `REQUEST_MODEL` hashes (`PreloadModels`) and wait non-blockingly for `HAS_MODEL_LOADED` before writing `m_pStack[stageIdx]` (prevents `CREATE_CAR`/`CREATE_CHAR` crashes).
-- **Teardowns & Dataflow:** Reject stages with MLO/interior teardown natives (`teardown == 0`), high cross-stage static dependencies (`crossDeps <= 1`), or tiny glue blocks (`natives >= 15`).
-- **Escort / Convoy / VIP Missions:** Never enable stage-jumping on missions with unmapped mission vehicles or VIP/convoy proximity fail checks (`LEFTVIP`, `CFAIL`, `ABANDON`, `CONVOY`, `ESCAPED`, or `>= 4 CREATE_CAR` + `>= 15 IS_CHAR_DEAD`) unless all required entity handles are explicitly mapped and moved.
+- **Teardowns & Dataflow:** Scan each stage block in full (no `0x3000` truncation) and reject stages with MLO/interior teardown natives (`teardown == 0`), high cross-stage static dependencies (`crossDeps <= 1`), or tiny glue blocks (`natives >= 15`).
+- **Escort / Convoy / VIP Missions:** Never enable stage-jumping on unmapped missions with explicit VIP/convoy abandonment fail checks (`LEFTVIP`, `LEFT_BEHIND`, `CONVOY`, `ABANDON`) unless all required entity handles are explicitly mapped and moved. Regular combat/finale missions stay enabled and are guarded at runtime by the 6-second instant-fail circuit breaker.
 
 ## Rule 4 — Strict Scope Isolation (Story Missions Only)
 - Repeatable side activities (girlfriend dates, friend hangouts, races, vigilante, drug deliveries) and ambient phone scripts (`jacob3p`, `roman8p`) MUST NEVER trigger stage jumps or loadout/cash rollbacks.
