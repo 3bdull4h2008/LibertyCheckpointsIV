@@ -119,11 +119,12 @@ def audit_sco(base_name, raw, key):
 
     insns = disasm_range(code)
     # Find top-level static-driven SWITCH that is a REAL progressing mission_stage variable:
-    # Rule A: staticIdx >= 400 (excludes shared Rockstar header variables like static[98]!)
-    # Rule B: REF_SET write count >= max(3, cnt - 2) (proves the variable actually advances through mission stages!)
-    # Rule C (Span Rule): Pick the switch with the LARGEST bytecode span (max_tgt - min_tgt),
-    #   NOT raw case count — prevents inner dialogue/enemy sub-switches (e.g. finale1a static[3314])
-    #   from overriding the true outer mission_stage switch (finale1a static[2713]).
+    # Rule A (Span Rule): Pick the switch with the LARGEST bytecode span (max_tgt - min_tgt),
+    #   and require span >= 20% of the script so tiny inner helper switches NEVER hijack the mission.
+    # Rule B (Write Proof):
+    #   - If span >= 50% of the entire script, wcnt >= 1 is sufficient (Rockstar's static[98] template
+    #     in bell7/bernie1/bernie2/francis6/jacob1/roman7 advances stage inside a single helper function!).
+    #   - Otherwise require wcnt >= max(3, cnt - 2) and svar >= 400.
     candidates = []
     for idx, (a, m, arg) in enumerate(insns):
         if m == 'SWITCH' and idx >= 3 and insns[idx - 1][1] == 'REF_GET' and insns[idx - 2][1] == 'GET_STATIC_P':
@@ -133,16 +134,21 @@ def audit_sco(base_name, raw, key):
                     svar = int(insns[idx - 3][2])
                 except ValueError:
                     continue
-                if svar < 400 or svar >= static_cnt:
+                if svar < 0 or svar >= static_cnt:
+                    continue
+                pc_t = a + 2
+                tgts = [struct.unpack_from('<iI', code, pc_t + k * 8)[1] for k in range(cnt)]
+                span = max(tgts) - min(tgts)
+                if span < len(code) * 0.20:
                     continue
                 wcnt = sum(
                     1 for j in range(2, len(insns))
-                    if insns[j][1] == 'REF_SET' and insns[j - 1][1] == 'GET_STATIC_P' and insns[j - 2][2] == str(svar)
+                    if insns[j][1] in ('REF_SET', 'REF_PEEK_SET')
+                    and insns[j - 1][1] == 'GET_STATIC_P'
+                    and insns[j - 2][2] == str(svar)
                 )
-                if wcnt >= max(3, cnt - 2):
-                    pc_t = a + 2
-                    tgts = [struct.unpack_from('<iI', code, pc_t + k * 8)[1] for k in range(cnt)]
-                    span = max(tgts) - min(tgts)
+                is_dominant = (span >= len(code) * 0.50)
+                if (is_dominant and wcnt >= 1) or (svar >= 400 and wcnt >= max(3, cnt - 2)):
                     candidates.append((span, cnt, a, svar))
     if not candidates:
         return None
@@ -164,8 +170,8 @@ def audit_sco(base_name, raw, key):
 
     stage_data = {}
     for i, (st, start) in enumerate(cases):
-        end = cases[i + 1][1] if i + 1 < len(cases) else min(len(code), start + 0x2000)
-        seg = disasm_range(code, start, min(end, start + 0x3000))
+        end = cases[i + 1][1] if i + 1 < len(cases) else len(code)
+        seg = disasm_range(code, start, end)
         stage_data[st] = analyze_stage_block(seg)
 
     defs0 = stage_data.get(0, (set(), set(), 0, False))[0]
