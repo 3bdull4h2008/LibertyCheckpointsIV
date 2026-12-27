@@ -111,13 +111,19 @@ namespace
     constexpr uint32_t kNative_CLEAR_TIMECYCLE_MODIFIER     = 0x60FB61A7u;
     constexpr uint32_t kNative_IS_PLAYER_CONTROL_ON         = 0x38861F3Au;
 
-    // Verified GtaThread offsets (from GtaThread::Reset 0xb82830 & scrThread::Run 0x86d122)
+    // Verified GtaThread / scrThread::m_Context offsets (from GtaThread::Reset 0xB81B20 & scrThread::Run 0x86D0D0)
     constexpr uint32_t kOffThreadId      = 0x04;
     constexpr uint32_t kOffScriptHash    = 0x08;
     constexpr uint32_t kOffThreadState   = 0x0C; // 0=RUNNING, 1=BLOCKED, 2=KILLED
+    constexpr uint32_t kOffThreadPC      = 0x10; // uint32_t m_ProgramCounter (live .sco bytecode IP!)
+    constexpr uint32_t kOffThreadFP      = 0x14; // uint32_t m_FramePointer
+    constexpr uint32_t kOffThreadSP      = 0x18; // uint32_t m_StackPointer
+    constexpr uint32_t kOffThreadTimerA  = 0x1C; // uint32_t m_TimerA
+    constexpr uint32_t kOffThreadWait    = 0x24; // uint32_t m_WaitTime
     constexpr uint32_t kOffThreadStack   = 0x58; // uint32_t* m_pStack (statics[0..N])
     constexpr uint32_t kOffProgramName   = 0x70; // char[24]
     constexpr uint32_t kOffMissionScript = 0x9C; // bool
+    constexpr uint32_t kOffThreadHandler = 0xA8; // CGameScriptHandler* (mission resource/cleanup owner)
 
     std::string g_baseDir;
     std::string g_iniPath;
@@ -264,6 +270,10 @@ namespace
     bool g_prevReloadDown = false;
     std::string g_lastLoggedMission;
     int32_t g_lastLoggedStage = -999;
+    uint32_t g_lastMissionPC = 0;
+    uint32_t g_lastMissionSP = 0;
+    uint32_t g_lastMissionFP = 0;
+    uintptr_t g_lastMissionHandler = 0;
 
     // Non-blocking pending vehicle respawn state (NEVER busy-waits on main thread!)
     struct PendingCarSpawn
@@ -1374,6 +1384,19 @@ namespace
                 obs.timeMinute = static_cast<int32_t>(mn);
             }
 
+            // Read live RAGE scrThread::m_Context telemetry (PC/SP/FP/Wait/Handler) for exact bytecode diagnostics!
+            uint32_t curPC = 0, curSP = 0, curFP = 0, curWait = 0;
+            uintptr_t curHandler = 0;
+            SafeRead(reinterpret_cast<const uint32_t*>(pMissionThread + kOffThreadPC), curPC);
+            SafeRead(reinterpret_cast<const uint32_t*>(pMissionThread + kOffThreadSP), curSP);
+            SafeRead(reinterpret_cast<const uint32_t*>(pMissionThread + kOffThreadFP), curFP);
+            SafeRead(reinterpret_cast<const uint32_t*>(pMissionThread + kOffThreadWait), curWait);
+            SafeRead(reinterpret_cast<const uintptr_t*>(pMissionThread + kOffThreadHandler), curHandler);
+            g_lastMissionPC = curPC;
+            g_lastMissionSP = curSP;
+            g_lastMissionFP = curFP;
+            g_lastMissionHandler = curHandler;
+
             if (SafeRead(reinterpret_cast<const uintptr_t*>(pMissionThread + kOffThreadStack), pMissionStack) && pMissionStack >= 0x10000)
             {
                 int stageIdx = -1;
@@ -1391,9 +1414,11 @@ namespace
                         obs.currentStage = curStage;
                         if (logEvents && (mName != g_lastLoggedMission || curStage != g_lastLoggedStage))
                         {
-                            char sbuf[160]{};
-                            std::snprintf(sbuf, sizeof(sbuf), "MISSION STAGE [%s]: tid=%u static[%d]=%d",
-                                mName.c_str(), mTid, stageIdx, curStage);
+                            char sbuf[220]{};
+                            std::snprintf(sbuf, sizeof(sbuf),
+                                "MISSION STAGE [%s]: tid=%u static[%d]=%d (pc=0x%05X sp=%u fp=%u wait=%u handler=0x%08X)",
+                                mName.c_str(), mTid, stageIdx, curStage,
+                                curPC, curSP, curFP, curWait, static_cast<uint32_t>(curHandler));
                             LogLine(sbuf);
                             g_lastLoggedMission = mName;
                             g_lastLoggedStage = curStage;
@@ -1404,7 +1429,14 @@ namespace
         }
         else if (!g_lastLoggedMission.empty())
         {
-            if (logEvents) LogLine("MISSION ENDED: " + g_lastLoggedMission);
+            if (logEvents)
+            {
+                char ebuf[200]{};
+                std::snprintf(ebuf, sizeof(ebuf),
+                    "MISSION ENDED: %s (lastStage=%d lastPC=0x%05X sp=%u fp=%u)",
+                    g_lastLoggedMission.c_str(), g_lastLoggedStage, g_lastMissionPC, g_lastMissionSP, g_lastMissionFP);
+                LogLine(ebuf);
+            }
             g_lastLoggedMission.clear();
             g_lastLoggedStage = -999;
         }
@@ -1891,7 +1923,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         g_startTime = std::chrono::steady_clock::now();
 
         g_cpAudio.Init();
-        LogLine("=== LibertyCheckpointsIV v4.1 loaded (Instant-Fail Circuit Breaker + Escort/Convoy Filter + Full Rollback) ===");
+        LogLine("=== LibertyCheckpointsIV v0.4.2-alpha loaded (Live scrThread PC Telemetry + Cutscene Control Guard + Full Rollback) ===");
         LoadConfigFromDisk();
 
         g_running.store(true);
@@ -1917,7 +1949,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         else if (g_initThread.joinable())
             g_initThread.detach();
         g_cpAudio.Shutdown();
-        LogLine("=== LibertyCheckpointsIV v4.1 unloaded ===");
+        LogLine("=== LibertyCheckpointsIV v0.4.2-alpha unloaded ===");
     }
     return TRUE;
 }

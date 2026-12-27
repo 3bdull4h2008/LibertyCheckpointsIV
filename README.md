@@ -1,4 +1,7 @@
-# LibertyCheckpointsIV (v4.1)
+# LibertyCheckpointsIV (`v0.4.2-alpha`)
+
+> [!WARNING]
+> **ALPHA BUILD — Heavy Active Development:** This mod is in active **Alpha** with a lot of deep RAGE engine work still underway (multi-version `1.0.4.0 / 1.0.7.0 / 1.0.8.0` support, `scrThread` / `CGameScriptHandler` resource tracking, and mission-by-mission fixes). Currently built for **GTA IV: The Complete Edition (`1.2.0.59`)** only. (v4.1)
 
 **True GTA V-style Mid-Mission Stage Checkpoints for Grand Theft Auto IV: The Complete Edition (1.2.0.59)** — engineered to preserve 100% of GTA IV's authentic identity.
 
