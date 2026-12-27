@@ -151,6 +151,7 @@ namespace
     uint16_t* g_pThreadsCount = nullptr;
     uintptr_t* g_ppCurrentThread = nullptr; // scrThread::sm_CurrentThread (0x01BB54DC)
     uintptr_t* g_ppScriptGlobals = nullptr; // scrProgram::sm_Globals (0x018B9B3C)
+    uintptr_t* g_ppScriptHandlerMgr = nullptr; // CGameScriptHandlerMgr* (0x012BD0C4 — 256 x 0x2C CMissionCleanup entries at +0x04)
 
     uint32_t g_offPlayerPed   = 0x598;
     uint32_t g_offPlayerState = 0x4E8; // 3=Wasted, 4=Busted
@@ -483,6 +484,40 @@ namespace
                 " mappedMissions=" + std::to_string(cfg.missions.size()));
         for (const auto& w : warnings)
             LogLine("INI WARNING: " + w);
+    }
+
+    struct MissionResourceCounts
+    {
+        int cars = 0;
+        int peds = 0;
+        int objs = 0;
+        int other = 0;
+    };
+
+    // Walks GTA IV 1.2.0.59 CGameScriptHandlerMgr::m_aEntries[256] (stride 0x2C at pMgr+0x04):
+    // +0x00 uint8_t type (1=Car, 2=Ped, 3=Obj, 4..22=Blip/Pickup/etc.), +0x04 uint32_t handle, +0x08 uint32_t threadId
+    MissionResourceCounts EnumerateMissionResources(uint32_t missionTid)
+    {
+        MissionResourceCounts rc{};
+        if (!g_ppScriptHandlerMgr || missionTid == 0) return rc;
+        uintptr_t pMgr = 0;
+        if (!SafeRead(g_ppScriptHandlerMgr, pMgr) || pMgr < 0x10000) return rc;
+        constexpr uint32_t kEntryBase = 0x04;
+        constexpr uint32_t kEntryStride = 0x2C;
+        constexpr uint32_t kEntryCount = 256;
+        for (uint32_t i = 0; i < kEntryCount; ++i)
+        {
+            uintptr_t e = pMgr + kEntryBase + i * kEntryStride;
+            uint8_t tp = 0;
+            if (!SafeRead(reinterpret_cast<const uint8_t*>(e), tp) || tp == 0) continue;
+            uint32_t tid = 0;
+            if (!SafeRead(reinterpret_cast<const uint32_t*>(e + 0x08), tid) || tid != missionTid) continue;
+            if (tp == 1) ++rc.cars;
+            else if (tp == 2) ++rc.peds;
+            else if (tp == 3) ++rc.objs;
+            else ++rc.other;
+        }
+        return rc;
     }
 
     uintptr_t FindActiveMissionThreadPtr(uint32_t& outThreadId, std::string& outName)
@@ -1694,11 +1729,13 @@ namespace
                 ShowTopLeftHelpMessage(L"Checkpoint reached.", nowMs, true);
             if (logEvents)
             {
-                char buf[256]{};
+                auto rc = EnumerateMissionResources(mTid);
+                char buf[300]{};
                 std::snprintf(buf, sizeof(buf),
-                    "STAGE CHECKPOINT REACHED [%s]: stage=%d (static[%d]) pos=(%.1f, %.1f, %.1f) hp=%.0f arm=%.0f",
+                    "STAGE CHECKPOINT REACHED [%s]: stage=%d (static[%d]) pos=(%.1f, %.1f, %.1f) hp=%.0f arm=%.0f res=(cars=%d peds=%d objs=%d other=%d)",
                     act.missionName.c_str(), act.targetStage, act.stageStaticIdx,
-                    act.targetX, act.targetY, act.targetZ, act.targetHealth, act.targetArmor);
+                    act.targetX, act.targetY, act.targetZ, act.targetHealth, act.targetArmor,
+                    rc.cars, rc.peds, rc.objs, rc.other);
                 LogLine(buf);
             }
             return;
@@ -1851,6 +1888,11 @@ namespace
             {
                 if (auto* p = FindPattern("A1 ? ? ? ? 89 44 24 4C A1 ? ? ? ? 89 44 24 44 8B 47 58"))
                     g_ppScriptGlobals = *reinterpret_cast<uintptr_t**>(p + 1);
+            }
+            if (!g_ppScriptHandlerMgr)
+            {
+                if (auto* p = FindPattern("57 8B F9 8B 0D ? ? ? ? 57 8B 01 FF 50 04"))
+                    g_ppScriptHandlerMgr = *reinterpret_cast<uintptr_t**>(p + 5);
             }
             if (!g_pHudHelpBox || !g_fnSetHelpMessage)
             {

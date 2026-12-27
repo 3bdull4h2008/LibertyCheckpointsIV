@@ -40,3 +40,17 @@ Verified directly against `GTAIV.exe` (Complete Edition `1.2.0.59`, ImageBase `0
 | `0x012BD0C4` | `CTheScripts::m_pScriptHandlerMgr` | Script handler manager (`vfn[1]` = `DetachThread` called in `GtaThread::Kill`) |
 | `0x0086E820` | `scrThread::RegisterCommand` | Native registration function (used to resolve all 63 natives dynamically) |
 | `0x0086D16E` | `scrThread::Run` jump table (`0x0086E38C`) | RAGE SCO VM opcode dispatcher (`0x00..0x4D`) |
+| `0x012E22A4` | `CPools::ms_pVehiclePool` | Vehicle pool (used by `CMissionCleanup` type `1`) |
+| `0x018B6F1C` | `CPools::ms_pPedPool` | Ped pool (used by `CMissionCleanup` type `2`) |
+
+## 3. `CGameScriptHandlerMgr` / `CMissionCleanup` Resource Array (`[0x012BD0C4]`)
+- **vtable:** `0x00FE0B34` (`vfn[1]` = `0x005D5800` -> tail-jumps to `0x00A0A480` `UnregisterScript`)
+- **Allocated size:** `0x4E64` bytes
+- **Entries array:** starts at `pMgr + 0x04`, **256 entries (`0x100`)**, **stride `0x2C` (44 bytes)**
+
+| Entry Offset | Type | Field | Notes |
+| :---: | :--- | :--- | :--- |
+| `+0x00` | `uint8_t` | `m_nType` | `0 = Empty`, `1 = Vehicle`, `2 = Ped`, `3 = Object`, `4..22 = Blip/Pickup/Model/etc.` |
+| `+0x04` | `uint32_t` | `m_nHandle` | Exact RAGE script handle (valid for native calls) |
+| `+0x08` | `uint32_t` | `m_nThreadId` | Owning `GtaThread->m_ThreadId (+0x04)` |
+| `+0x0C` | `uint32_t` | `m_nFlags` | Cleanup ownership flags |
