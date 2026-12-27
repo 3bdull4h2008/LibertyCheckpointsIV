@@ -162,6 +162,34 @@ def audit_sco(base_name, raw, key):
                 is_dominant = (span >= len(code) * 0.50)
                 if (is_dominant and wcnt >= 1) or (svar >= 400 and wcnt >= max(3, cnt - 2)):
                     candidates.append((span, cnt, a, svar))
+    # Pass 2 Fallback (Function-Call Dispatchers): if no switch spanned >= 20% because stages are
+    # split into helper functions (e.g. brucie1, roman9, ray5, ray6, jacob2, jimmy3), accept the
+    # largest advancing static switch with svar >= 400, cnt >= 5, wcnt >= cnt, span >= 300B.
+    if not candidates:
+        for idx, (a, m, arg) in enumerate(insns):
+            if m == 'SWITCH' and idx >= 3 and insns[idx - 1][1] == 'REF_GET' and insns[idx - 2][1] == 'GET_STATIC_P':
+                cnt = code[a + 1]
+                if cnt >= 5:
+                    try:
+                        svar = int(insns[idx - 3][2])
+                    except ValueError:
+                        continue
+                    if svar < 400 or svar >= static_cnt:
+                        continue
+                    pc_t = a + 2
+                    tgts = [struct.unpack_from('<iI', code, pc_t + k * 8)[1] for k in range(cnt)]
+                    span = max(tgts) - min(tgts)
+                    if span < 300:
+                        continue
+                    wcnt = sum(
+                        1 for j in range(2, len(insns))
+                        if insns[j][1] in ('REF_SET', 'REF_PEEK_SET')
+                        and insns[j - 1][1] == 'GET_STATIC_P'
+                        and insns[j - 2][2] == str(svar)
+                    )
+                    if wcnt >= cnt:
+                        candidates.append((span, cnt, a, svar))
+
     if not candidates:
         return None
 
@@ -184,7 +212,28 @@ def audit_sco(base_name, raw, key):
     for i, (st, start) in enumerate(cases):
         end = cases[i + 1][1] if i + 1 < len(cases) else len(code)
         seg = disasm_range(code, start, end)
-        stage_data[st] = analyze_stage_block(seg)
+        w, rbw, ncnt, td = analyze_stage_block(seg)
+        # If this case is a compact function-call dispatcher (e.g. jacob2/jimmy3: case N: CALL stageN()),
+        # follow the first CALL target to audit the actual stage function body!
+        if ncnt < 15:
+            for _, mm, aa in seg[:10]:
+                if mm == 'CALL' and aa.startswith('0x'):
+                    fn_addr = int(aa, 16)
+                    if 0 <= fn_addr < len(code):
+                        fn_seg = disasm_range(code, fn_addr, min(len(code), fn_addr + 0x2000))
+                        # Stop at FN_END
+                        fn_trimmed = []
+                        for ins in fn_seg:
+                            fn_trimmed.append(ins)
+                            if ins[1] == 'FN_END':
+                                break
+                        fw, frbw, fncnt, ftd = analyze_stage_block(fn_trimmed)
+                        w |= fw
+                        rbw |= (frbw - w)
+                        ncnt += fncnt
+                        td = td or ftd
+                    break
+        stage_data[st] = (w, rbw, ncnt, td)
 
     defs0 = stage_data.get(0, (set(), set(), 0, False))[0]
     skipped_defs = set()
