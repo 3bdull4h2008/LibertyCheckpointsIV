@@ -109,6 +109,7 @@ namespace
     constexpr uint32_t kNative_SET_CHAR_VISIBLE             = 0x04CF0105u;
     constexpr uint32_t kNative_GET_GROUND_Z_FOR_3D_COORD    = 0x6D902EE3u;
     constexpr uint32_t kNative_CLEAR_TIMECYCLE_MODIFIER     = 0x60FB61A7u;
+    constexpr uint32_t kNative_IS_PLAYER_CONTROL_ON         = 0x38861F3Au;
 
     // Verified GtaThread offsets (from GtaThread::Reset 0xb82830 & scrThread::Run 0x86d122)
     constexpr uint32_t kOffThreadId      = 0x04;
@@ -404,7 +405,7 @@ namespace
             kNative_GET_KEY_FOR_CHAR_IN_ROOM, kNative_SET_ROOM_FOR_CHAR_BY_KEY,
             kNative_GET_INTERIOR_AT_COORDS, kNative_ACTIVATE_INTERIOR, kNative_LOAD_SCENE_FOR_ROOM_BY_KEY,
             kNative_FREEZE_CHAR_POSITION, kNative_SET_CHAR_VISIBLE, kNative_GET_GROUND_Z_FOR_3D_COORD,
-            kNative_CLEAR_TIMECYCLE_MODIFIER
+            kNative_CLEAR_TIMECYCLE_MODIFIER, kNative_IS_PLAYER_CONTROL_ON
         };
 
         auto isWanted = [](uint32_t h) {
@@ -1260,6 +1261,17 @@ namespace
 
         uint32_t csState = 0;
         if (SafeRead(g_pCutsceneState, csState)) obs.inCutscene = (csState >= 8 && csState <= 11);
+        // Also detect in-engine scripted cutscenes (widescreen/locked controls) & fade transitions
+        // during normal mission play so "Checkpoint reached." NEVER pops inside a cutscene or fade!
+        if (!obs.inCutscene && preState != lcp::EngineState::PendingStageJump)
+        {
+            uint32_t pidCtrl = 0, ctrlOn = 1, fadedOut = 0;
+            if (InvokeNativeRaw(kNative_GET_PLAYER_ID, nullptr, 0, &pidCtrl))
+                InvokeNativeRaw(kNative_IS_PLAYER_CONTROL_ON, &pidCtrl, 1, &ctrlOn);
+            InvokeNativeRaw(kNative_IS_SCREEN_FADED_OUT, nullptr, 0, &fadedOut);
+            if (ctrlOn == 0 || fadedOut != 0)
+                obs.inCutscene = true;
+        }
         bool menu = false;
         if (SafeRead(g_pMenuActive, menu)) obs.menuActive = menu;
         uint8_t load = 0;
@@ -1836,7 +1848,7 @@ namespace
                 " curThr=" + (g_ppCurrentThread ? "OK" : "MISS") +
                 " vtable=" + (gtaThreadVtable ? "OK" : "MISS") +
                 " helpBox=" + ((g_pHudHelpBox && g_fnSetHelpMessage) ? "OK" : "MISS") +
-                " natives=" + std::to_string(g_natives.size()) + "/62");
+                " natives=" + std::to_string(g_natives.size()) + "/63");
 
         if (!gtaThreadVtable || !g_ppThreadsElements || !g_pThreadsCount || g_natives.size() < 8)
         {
