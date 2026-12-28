@@ -697,6 +697,18 @@ namespace lcp
                 if (!mc || !failedCp_.VerifyIntegrity() || !obs.hasStageValue)
                     return act;
 
+                // If the mission already naturally reached/passed the checkpoint stage on retry
+                // (e.g. roman2 going 0 -> 2 when checkpointStage == 2), cancel PendingStageJump IMMEDIATELY
+                // instead of sitting stuck for 45s until timeout and causing a mid-drive fade + duplicate save!
+                if (!obs.inCutscene && obs.currentStage >= failedCp_.checkpointStage)
+                {
+                    clearedUpToStage_ = std::max(clearedUpToStage_, failedCp_.checkpointStage);
+                    failedCp_ = StageCheckpointSnapshot{};
+                    failedMissionName_.clear();
+                    state_ = EngineState::MissionActive;
+                    return act;
+                }
+
                 // Wait until Rockstar's Stage 0 init completes (stage >= initDoneStage) and not in cutscene
                 if (!obs.inCutscene && obs.currentStage >= mc->initDoneStage && obs.currentStage < failedCp_.checkpointStage)
                 {

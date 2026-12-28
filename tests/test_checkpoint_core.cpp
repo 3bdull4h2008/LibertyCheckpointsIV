@@ -165,6 +165,21 @@ void TestPhoneRetryJumpsDirectlyToSavedStageAfterStage0Init()
     CHECK(jump.allyStaticIndices.size() == 2 && jump.allyStaticIndices[0] == 1530 && jump.allyStaticIndices[1] == 1531,
           "Warps Packie (1530) and Derrick (1531) alongside Niko!");
     CHECK(std::fabs(jump.targetArmor - 80.0f) < 0.01f, "Restores saved armor");
+
+    // Verify PendingStageJump exits IMMEDIATELY (no 45s hang/mid-drive fade!) if retry skips straight to checkpointStage (e.g. roman2 0 -> 2)
+    {
+        Config cfgR = MakePackie3Config();
+        StageCheckpointEngine eR(cfgR);
+        CHECK(eR.Tick(MakeObs(1000, "packie3", 30, 3)).type == ActionType::StageCheckpointReached, "Stage 3 saved");
+        auto failObs = MakeObs(5000, "packie3", 30, 3);
+        failObs.missionActive = false;
+        eR.Tick(failObs);
+        eR.Tick(MakeObs(10000, "packie3", 31, 0));
+        CHECK(eR.GetState() == EngineState::PendingStageJump, "In PendingStageJump at stage 0");
+        CHECK(eR.Tick(MakeObs(11000, "packie3", 31, 3)).type == ActionType::None, "Already at stage 3 -> no redundant jump");
+        CHECK(eR.GetState() == EngineState::MissionActive, "Exited PendingStageJump immediately (no 45s stuck fade)");
+        CHECK(eR.Tick(MakeObs(12000, "packie3", 31, 3)).type == ActionType::None, "No fake re-save of stage 3 after exiting PendingStageJump");
+    }
     ++g_passed;
 }
 
