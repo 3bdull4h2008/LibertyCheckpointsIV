@@ -149,9 +149,16 @@ def audit_sco(base_name, raw, key):
                 if svar < 0 or svar >= static_cnt:
                     continue
                 pc_t = a + 2
-                tgts = [struct.unpack_from('<iI', code, pc_t + k * 8)[1] for k in range(cnt)]
-                span = max(tgts) - min(tgts)
+                cases_t = sorted([struct.unpack_from('<iI', code, pc_t + k * 8) for k in range(cnt)], key=lambda x: x[1])
+                span = cases_t[-1][1] - cases_t[0][1]
                 if span < len(code) * 0.20:
+                    continue
+                # Rule D (Wrapper-Switch Filter): If a single interior case holds >= 85% of the switch's span
+                # (e.g. elizabeta3 static[541] case 1 = 97% Play loop, derrick1 static[1453], francis5 static[880],
+                # gerry1 static[2255], gerry2 static[2397]), it's an outer Load/Init/Play/Cleanup wrapper — NOT the
+                # real gameplay stage switch! Skip it so Pass 1/Pass 2 selects the true gameplay stage switch inside!
+                max_inner = max([(cases_t[k + 1][1] - cases_t[k][1]) for k in range(len(cases_t) - 1)] + [0])
+                if span > 0 and (max_inner / span) >= 0.85:
                     continue
                 wcnt = sum(
                     1 for j in range(2, len(insns))
@@ -177,9 +184,12 @@ def audit_sco(base_name, raw, key):
                     if svar < 400 or svar >= static_cnt:
                         continue
                     pc_t = a + 2
-                    tgts = [struct.unpack_from('<iI', code, pc_t + k * 8)[1] for k in range(cnt)]
-                    span = max(tgts) - min(tgts)
+                    cases_t = sorted([struct.unpack_from('<iI', code, pc_t + k * 8) for k in range(cnt)], key=lambda x: x[1])
+                    span = cases_t[-1][1] - cases_t[0][1]
                     if span < 300:
+                        continue
+                    max_inner = max([(cases_t[k + 1][1] - cases_t[k][1]) for k in range(len(cases_t) - 1)] + [0])
+                    if span > 0 and (max_inner / span) >= 0.85:
                         continue
                     wcnt = sum(
                         1 for j in range(2, len(insns))

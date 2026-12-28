@@ -110,6 +110,7 @@ namespace
     constexpr uint32_t kNative_GET_GROUND_Z_FOR_3D_COORD    = 0x6D902EE3u;
     constexpr uint32_t kNative_CLEAR_TIMECYCLE_MODIFIER     = 0x60FB61A7u;
     constexpr uint32_t kNative_IS_PLAYER_CONTROL_ON         = 0x38861F3Au;
+    constexpr uint32_t kNative_SET_CAM_BEHIND_PED           = 0x48740598u;
 
     // Verified GtaThread / scrThread::m_Context offsets (from GtaThread::Reset 0xB81B20 & scrThread::Run 0x86D0D0)
     constexpr uint32_t kOffThreadId      = 0x04;
@@ -211,6 +212,7 @@ namespace
     bool g_prevPhoneOpenInRetryWait = false;
     int64_t g_phoneClosedAtMs = 0;
     int64_t g_retryWaitEnteredAtMs = 0;
+    int64_t g_lastCheckpointToastMs = -100000;
 
     // Non-blocking staged jump: preload all required mission models BEFORE writing m_pStack[stageIdx]!
     struct PendingModelPreload
@@ -416,7 +418,7 @@ namespace
             kNative_GET_KEY_FOR_CHAR_IN_ROOM, kNative_SET_ROOM_FOR_CHAR_BY_KEY,
             kNative_GET_INTERIOR_AT_COORDS, kNative_ACTIVATE_INTERIOR, kNative_LOAD_SCENE_FOR_ROOM_BY_KEY,
             kNative_FREEZE_CHAR_POSITION, kNative_SET_CHAR_VISIBLE, kNative_GET_GROUND_Z_FOR_3D_COORD,
-            kNative_CLEAR_TIMECYCLE_MODIFIER, kNative_IS_PLAYER_CONTROL_ON
+            kNative_CLEAR_TIMECYCLE_MODIFIER, kNative_IS_PLAYER_CONTROL_ON, kNative_SET_CAM_BEHIND_PED
         };
 
         auto isWanted = [](uint32_t h) {
@@ -709,6 +711,7 @@ namespace
                 uint32_t visArgs[2] = { pPedH, 1u };
                 InvokeNativeRaw(kNative_FREEZE_CHAR_POSITION, unfreezeArgs, 2);
                 InvokeNativeRaw(kNative_SET_CHAR_VISIBLE, visArgs, 2);
+                InvokeNativeRaw(kNative_SET_CAM_BEHIND_PED, &pPedH, 1);
             }
         }
         // Clear GTA IV cellphone3Dstructure.hideCellphone (global[116]) & disableCellphone (global[117])
@@ -821,6 +824,7 @@ namespace
                 {
                     uint32_t wArgs[2] = { pPedH, carHandle };
                     InvokeNativeRaw(kNative_WARP_CHAR_INTO_CAR, wArgs, 2);
+                    InvokeNativeRaw(kNative_SET_CAM_BEHIND_PED, &pPedH, 1);
                 }
                 // Also seat alive mission allies into passenger seats!
                 if (g_pendingCarMissionStack >= 0x10000)
@@ -917,6 +921,7 @@ namespace
                 uint32_t visArgs[2] = { playerPedHandle, 1u };
                 InvokeNativeRaw(kNative_FREEZE_CHAR_POSITION, unfreezeArgs, 2);
                 InvokeNativeRaw(kNative_SET_CHAR_VISIBLE, visArgs, 2);
+                InvokeNativeRaw(kNative_SET_CAM_BEHIND_PED, &playerPedHandle, 1);
             }
             if (g_savedPlayerRoomKey != 0)
             {
@@ -1496,7 +1501,7 @@ namespace
                 g_phoneClosedAtMs = nowMs;
             g_prevPhoneOpenInRetryWait = obs.phoneOpen;
 
-            bool withinPhoneCloseWindow = (g_phoneClosedAtMs > 0 && (nowMs - g_phoneClosedAtMs) <= 2500);
+            bool withinPhoneCloseWindow = (g_phoneClosedAtMs > 0 && (nowMs - g_phoneClosedAtMs) <= 4000);
             if (g_sawPhoneDuringRetryWait && !obs.forceFullRestartHeld && (nowMs - g_retryWaitEnteredAtMs > 2500))
             {
                 if (g_preRetryBlackLatchUntilMs == 0)
@@ -1725,8 +1730,11 @@ namespace
             // Fallback for iconic Bank Heist shootout if CutsceneScoreIV hadn't published yet
             if (g_savedAudioCueSection.empty() && act.missionName == "packie3" && act.targetStage >= 7)
                 g_savedAudioCueSection = "CUE_IMBHST_BANK_HEIST";
-            if (showHelp)
+            if (showHelp && (nowMs - g_lastCheckpointToastMs >= 4000))
+            {
                 ShowTopLeftHelpMessage(L"Checkpoint reached.", nowMs, true);
+                g_lastCheckpointToastMs = nowMs;
+            }
             if (logEvents)
             {
                 auto rc = EnumerateMissionResources(mTid);
@@ -1922,7 +1930,7 @@ namespace
                 " curThr=" + (g_ppCurrentThread ? "OK" : "MISS") +
                 " vtable=" + (gtaThreadVtable ? "OK" : "MISS") +
                 " helpBox=" + ((g_pHudHelpBox && g_fnSetHelpMessage) ? "OK" : "MISS") +
-                " natives=" + std::to_string(g_natives.size()) + "/63");
+                " natives=" + std::to_string(g_natives.size()) + "/64");
 
         if (!gtaThreadVtable || !g_ppThreadsElements || !g_pThreadsCount || g_natives.size() < 8)
         {
@@ -1965,7 +1973,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         g_startTime = std::chrono::steady_clock::now();
 
         g_cpAudio.Init();
-        LogLine("=== LibertyCheckpointsIV v0.4.2-alpha loaded (Live scrThread PC Telemetry + Cutscene Control Guard + Full Rollback) ===");
+        LogLine("=== LibertyCheckpointsIV v0.4.3-alpha loaded (Wrapper-Switch Unwrap + Smooth Camera Snap + Live PC/Resource Telemetry) ===");
         LoadConfigFromDisk();
 
         g_running.store(true);
@@ -1991,7 +1999,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         else if (g_initThread.joinable())
             g_initThread.detach();
         g_cpAudio.Shutdown();
-        LogLine("=== LibertyCheckpointsIV v0.4.2-alpha unloaded ===");
+        LogLine("=== LibertyCheckpointsIV v0.4.3-alpha unloaded ===");
     }
     return TRUE;
 }
